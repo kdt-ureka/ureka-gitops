@@ -67,7 +67,33 @@ server·repo-server·application-controller 준비를 각각 최대 5분 기다�
 서비스 Secret·RDS 사용자/암호·DB 스키마를 읽거나 변경하지 않는다.
 설치 뒤 `kubectl --context ureka-eks -n argocd get pods`로 Ready를 별도 확인한다.
 
-## 초기 관리자 비밀번호 (설치 완료 뒤 담당자 직접)
+## 초기 관리자 비밀번호
+
+EKS는 기동할 때마다 재생성하며 Argo CD UI는 외부에 공개하지 않는다.
+
+### 기동 자동화 경로
+
+`lifecycle.py up --automate-up`은 초기 admin 비밀번호를 변경하지 않고 macOS 키체인에만
+보관한다. 키체인 서비스는 `Ureka Argo CD <context>`, 계정은 `admin`이다.
+키체인 저장이 성공하면 도구가 초기 Secret을 삭제한다. 키체인 저장에 실패하면
+초기 Secret은 클러스터에 남으므로 아래 수동 절차로 전환한다.
+
+로그인이 필요한 경우 아래 수동 경로의 1단계에서 안내하는 로컬 포트 포워딩을 연 뒤, 키체인 항목의 비밀번호를
+화면에 출력하지 않고 클립보드로 복사한다. 클립보드 공유·기록 도구는 비활성화한다.
+서비스 이름에는 실행할 때 사용한 context를 넣는다.
+
+```sh
+set -o pipefail
+security find-generic-password -s 'Ureka Argo CD ureka-eks' -a admin -w | tr -d '\n' | pbcopy
+```
+
+로그인 창에만 붙여넣고 사용이 끝나면 클립보드를 덮어쓴다.
+
+```sh
+printf '' | pbcopy
+```
+
+### 수동 경로
 
 1. 내 PC에서 로컬 전용 포트 포워딩을 연다. 외부 LB·Ingress는 만들지 않는다.
 
@@ -95,7 +121,7 @@ server·repo-server·application-controller 준비를 각각 최대 5분 기다�
    printf '' | pbcopy
    ```
 
-위 삭제는 첫 로그인 전에 실행하지 않는다. 이 과정의 비밀번호·Secret 원문은 시험 증거에 남기지 않는다.
+수동 경로에서는 비밀번호 변경과 재로그인을 확인한 뒤 초기 Secret을 삭제한다. 이 과정의 비밀번호·Secret 원문은 시험 증거에 남기지 않는다.
 [Argo CD 공식 초기 비밀번호 안내](https://argo-cd.readthedocs.io/en/stable/getting_started/).
 
 ## 실패·중복 실행

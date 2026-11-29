@@ -67,7 +67,8 @@ class AutomationError(SafeError):
 def add_arguments(parser):
     parser.add_argument('--automate-up', action='store_true', help='up 단계의 kubeconfig·Argo CD·준비 상태 자동 처리')
     parser.add_argument('--confirm-prod-sync', metavar='단계:커밋', help='지정한 단계·Git 커밋의 prod Sync 승인')
-    parser.add_argument('--wait-timeout', type=int, default=600, metavar='초', help='자동 단계별 폴링 제한(기본 600초)')
+    parser.add_argument('--wait-timeout', type=int, metavar='초',
+                        help='자동 단계별 폴링 제한(services 기본 1800초, 그 외 600초)')
 
 
 def validate_arguments(parser, args):
@@ -78,7 +79,7 @@ def validate_arguments(parser, args):
         or not re.fullmatch(r'(?:' + '|'.join(PROD_APPS) + r'):[0-9a-f]{40}', args.confirm_prod_sync)
     ):
         parser.error('--confirm-prod-sync에는 자동화 단계:40자리 Git 커밋을 지정하세요.')
-    if not 1 <= args.wait_timeout <= 3600:
+    if args.wait_timeout is not None and not 1 <= args.wait_timeout <= 3600:
         parser.error('--wait-timeout은 1~3600초입니다.')
 
 
@@ -126,7 +127,10 @@ class AutomatedUp(Live):
 
     def wait(self, key, condition):
         started = self.stage_started if self.stage_started is not None else time.monotonic()
-        deadline = started + self.args.wait_timeout
+        timeout = self.args.wait_timeout
+        if timeout is None:
+            timeout = 1800 if key == 'services' else 600
+        deadline = started + timeout
         while time.monotonic() < deadline:
             if condition():
                 return

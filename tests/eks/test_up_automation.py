@@ -244,6 +244,27 @@ class AutomatedUpTests(TestCase):
         self.assertEqual(self.live.poll_seconds, 3)
         self.live.run.assert_called_once()
 
+    def test_poll_timeout_uses_stage_default_and_honors_override(self):
+        for key, override, expected in (
+            ('services', None, 1800),
+            ('controllers', None, 600),
+            ('services', 600, 600),
+        ):
+            with self.subTest(key=key, override=override):
+                self.live.args.wait_timeout = override
+                self.live.poll_seconds = 0.0
+                current = 0
+
+                def sleep(seconds):
+                    nonlocal current
+                    current += seconds
+
+                with patch.object(up.time, 'monotonic', side_effect=lambda: current), patch.object(up.time, 'sleep', side_effect=sleep):
+                    with self.assertRaisesRegex(up.AutomationError, '대기 시간 초과'):
+                        self.live.wait(key, lambda: False)
+                self.assertEqual(current, expected)
+                self.assertEqual(self.live.poll_seconds, expected)
+
     def test_resume_observes_inflight_or_successful_sync_without_duplicate_patch(self):
         name = 'ureka-eks-secrets-prod'
         key = 'secrets-prod'
@@ -426,6 +447,22 @@ class AutomatedUpTests(TestCase):
         workflow.assert_called_once()
         self.assertIs(workflow.call_args.args[1], live.return_value)
         self.assertEqual(workflow.call_args.args[0].execute, 'infra')
+
+    def test_cli_rejects_incompatible_automation_arguments(self):
+        for argv, message in (
+            (['down'], '--automate-up은 up에서만'),
+            (['up', '--execute', 'infra'], '--automate-up은 up에서만'),
+            (['up', '--confirm', 'fixture'], '--automate-up은 up에서만'),
+            (['up', '--confirm-prod-sync', 'services:invalid'], '자동화 단계:40자리 Git 커밋'),
+            (['up', '--wait-timeout', '0'], '--wait-timeout은 1~3600초'),
+            (['up', '--wait-timeout', '-1'], '--wait-timeout은 1~3600초'),
+        ):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as result:
+                    lc.main([*argv, '--automate-up'])
+                self.assertEqual(result.exception.code, 2)
+                self.assertIn(message, errors.getvalue())
+        self.process.assert_not_called()
 
     def test_plan_only_does_not_instantiate_live_or_write_state(self):
         with patch.object(up, 'AutomatedUp') as automated, patch.object(lc, 'Live') as live:
