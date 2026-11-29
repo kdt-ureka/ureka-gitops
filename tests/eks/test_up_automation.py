@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 from unittest import TestCase, main
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/eks'))
 import lifecycle as lc
@@ -70,6 +70,58 @@ class AutomatedUpTests(TestCase):
         self.live.destination = Mock()
         self.state = {'binding': 'fixture-binding', 'automation': {}}
 
+    def test_revision_stops_after_failed_fetch(self):
+        self.live.run = Mock(side_effect=up.AutomationError('fetch failed'))
+        with self.assertRaises(up.AutomationError):
+            self.live.revision(self.state, self.path)
+        self.live.run.assert_called_once_with(['git', 'fetch', 'origin', 'main'])
+        self.assertFalse(self.path.exists())
+
+    def test_revision_rejects_head_different_from_fetched_main(self):
+        self.live.run = Mock(side_effect=['', REVISION, 'b' * 40])
+        with self.assertRaisesRegex(up.AutomationError, '원격 main.*최신 main.*새 실행 ID') as error:
+            self.live.revision(self.state, self.path)
+        self.assertNotIn(REVISION, str(error.exception))
+        self.assertNotIn('b' * 40, str(error.exception))
+        self.assertFalse(self.path.exists())
+
+    def test_revision_fetches_again_on_resume_and_rejects_changed_main(self):
+        newer_revision = 'b' * 40
+        self.path.parent.mkdir()
+        self.live.run = Mock(side_effect=[
+            '', REVISION, REVISION, '',
+            '', REVISION, newer_revision,
+            '', newer_revision, newer_revision,
+        ])
+        self.assertEqual(self.live.revision(self.state, self.path), REVISION)
+        started_state = self.path.read_text()
+        for updated_head in (False, True):
+            with self.subTest(updated_head=updated_head), self.assertRaises(up.AutomationError):
+                self.live.revision(self.state, self.path)
+        fetch = call(['git', 'fetch', 'origin', 'main'])
+        self.assertEqual(self.live.run.call_args_list.count(fetch), 3)
+        self.assertEqual(self.state['automation']['revision'], REVISION)
+        self.assertEqual(self.path.read_text(), started_state)
+
+    def test_revision_fetches_only_origin_main_before_comparisons(self):
+        self.path.parent.mkdir()
+        self.live.run = Mock(side_effect=['', REVISION + '\n', REVISION + '\n', ''])
+        self.assertEqual(self.live.revision(self.state, self.path), REVISION)
+        self.assertEqual(self.live.run.call_args_list, [
+            call(['git', 'fetch', 'origin', 'main']),
+            call(['git', 'rev-parse', 'HEAD']),
+            call(['git', 'rev-parse', 'origin/main']),
+            call(['git', 'status', '--porcelain', '--untracked-files=normal']),
+        ])
+        self.assertEqual(json.loads(self.path.read_text())['automation']['revision'], REVISION)
+
+    def test_revision_rejects_dirty_worktree(self):
+        self.live.run = Mock(side_effect=['', REVISION, REVISION, ' M tracked-file\n'])
+        with self.assertRaises(up.AutomationError):
+            self.live.revision(self.state, self.path)
+        self.live.run.assert_called_with(['git', 'status', '--porcelain', '--untracked-files=normal'])
+        self.assertFalse(self.path.exists())
+
     def test_prod_approval_scoped_to_stage_revision_and_app(self):
         name = 'ureka-eks-networkpolicy-prod'
         self.live.app = Mock(return_value=application(name))
@@ -104,6 +156,42 @@ class AutomatedUpTests(TestCase):
         test, update = json.loads(body)
         self.assertEqual(test, {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '7'})
         self.assertEqual(update['value']['sync'], {'revisions': [REVISION, REVISION], 'syncStrategy': {'hook': {}}})
+
+    def test_sync_request_preserves_application_sync_options(self):
+        name = 'ureka-eks-secrets-prod'
+        key = 'secrets-prod'
+        self.live.args.confirm_prod_sync = f'{key}:{REVISION}'
+        app = application(name)
+        options = ['ServerSideApply=true', 'CreateNamespace=true']
+        app['spec']['syncPolicy'] = {'syncOptions': options}
+        self.live.app = Mock(return_value=app)
+        self.live.run = Mock()
+
+        self.assertIsNone(self.live.sync_app(key, name, REVISION, request=True))
+        operation = json.loads(self.live.run.call_args.args[1])[1]['value']
+        self.assertEqual(operation['sync'], {
+            'revision': REVISION, 'syncStrategy': {'hook': {}}, 'syncOptions': options,
+        })
+
+        self.live.run.reset_mock()
+        app['status']['operationState'] = {'phase': 'Succeeded', 'operation': operation}
+        self.assertFalse(self.live.sync_app(key, name, REVISION, request=True))
+        self.live.run.assert_not_called()
+
+    def test_sync_request_omits_missing_or_empty_sync_options(self):
+        name = 'ureka-eks-secrets-prod'
+        key = 'secrets-prod'
+        self.live.args.confirm_prod_sync = f'{key}:{REVISION}'
+        for policy in ({}, {'syncOptions': []}):
+            with self.subTest(policy=policy):
+                app = application(name)
+                app['spec']['syncPolicy'] = policy
+                self.live.app = Mock(return_value=app)
+                self.live.run = Mock()
+
+                self.assertIsNone(self.live.sync_app(key, name, REVISION, request=True))
+                operation = json.loads(self.live.run.call_args.args[1])[1]['value']
+                self.assertNotIn('syncOptions', operation['sync'])
 
     def test_stale_comparison_and_different_target_are_not_synced(self):
         name = 'ureka-eks-secrets-prod'

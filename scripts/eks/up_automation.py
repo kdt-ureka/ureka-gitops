@@ -282,12 +282,16 @@ class AutomatedUp(Live):
                 and stage in last.get('info', []) and all(last.get('sync', {}).get(k) == v for k, v in expected.items())):
             return False  # Do not replay a successful request if comparison is lagging.
         self.destination()
+        operation_sync = {**expected, 'syncStrategy': {'hook': {}}}
+        sync_options = spec.get('syncPolicy', {}).get('syncOptions')
+        if sync_options:
+            operation_sync['syncOptions'] = sync_options
         patch = [
             {'op': 'test', 'path': '/metadata/resourceVersion', 'value': app['metadata']['resourceVersion']},
             {'op': 'add', 'path': '/operation', 'value': {
                 'initiatedBy': {'username': SYNC_USER},
                 'info': [stage],
-                'sync': {**expected, 'syncStrategy': {'hook': {}}},
+                'sync': operation_sync,
             }},
         ]
         self.run(self.k('patch', 'applications.argoproj.io', name, '-n', 'argocd',
@@ -364,10 +368,14 @@ class AutomatedUp(Live):
         return not paused
 
     def revision(self, state, path):
+        self.run(['git', 'fetch', 'origin', 'main'])
         head = self.run(['git', 'rev-parse', 'HEAD']).strip()
         main = self.run(['git', 'rev-parse', 'origin/main']).strip()
         automation = state.setdefault('automation', {})
-        if (not re.fullmatch(r'[0-9a-f]{40}', head) or head != main or automation.get('revision', head) != head
+        if head != main:
+            raise AutomationError('로컬 HEAD가 원격 main보다 뒤처졌거나 앞서 있을 수 있습니다. '
+                                  '최신 main으로 맞춘 뒤 새 실행 ID로 시작하세요.')
+        if (not re.fullmatch(r'[0-9a-f]{40}', head) or automation.get('revision', head) != head
                 or self.run(['git', 'status', '--porcelain', '--untracked-files=normal']).strip()):
             raise AutomationError('기동 자동화는 깨끗한 origin/main과 실행을 시작할 때의 Git 커밋이 필요합니다.')
         if 'revision' not in automation:
