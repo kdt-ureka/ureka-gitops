@@ -99,17 +99,48 @@ def update_file(root, service, tag, digest):
             raise InvalidInput('target must be a regular file inside the fixed dev path')
         befores[rel] = path.read_text()
     afters, old_tag, old_digest = patch_all(befores, service, tag, digest)
-    written = []
+    changed = [rel for rel, after in afters.items() if after != befores[rel]]
+    staged = []
     try:
-        for rel, after in afters.items():
-            if after != befores[rel]:
-                (root / rel).write_text(after)
-                written.append(rel)
+        # Complete files are written beside the targets first, so no target is ever truncated.
+        for rel in changed:
+            staged.append((rel, stage(root / rel, afters[rel])))
     except OSError:
-        for rel in written:
-            (root / rel).write_text(befores[rel])
+        discard([temp for _, temp in staged])
         raise
-    return bool(written), old_tag, old_digest
+    replaced = []
+    try:
+        for rel, temp in staged:
+            os.replace(temp, root / rel)
+            replaced.append(rel)
+    except OSError:
+        discard([temp for rel, temp in staged if rel not in replaced])
+        try:
+            for rel in replaced:
+                os.replace(stage(root / rel, befores[rel]), root / rel)
+        except OSError:
+            raise OSError('image files may be inconsistent; restore them manually') from None
+        raise
+    return bool(changed), old_tag, old_digest
+
+
+def stage(target, text):
+    temp = target.with_name('.' + target.name + '.image-update.tmp')
+    try:
+        with open(temp, 'w') as handle:
+            handle.write(text)
+    except OSError:
+        discard([temp])
+        raise
+    return temp
+
+
+def discard(paths):
+    for path in paths:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def inputs_from_env():

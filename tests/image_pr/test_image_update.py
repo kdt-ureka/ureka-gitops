@@ -346,17 +346,21 @@ def chat_fixture():
 
 
 class ChatFakeGitHub:
-    """Fake API holding one text per target file on main and on the automatic branch."""
+    """Fake API: main text per target file, plus one commit created through the Git data API."""
 
     def __init__(self):
         self.main = 'a' * 40
         self.before = {CHAT_API: chat_fixture(), CHAT_WORKER: chat_fixture()}
         self.branch = None
         self.branch_texts = None
+        self.parents = None
         self.changed = []
         self.pulls = []
         self.calls = []
-        self.puts_before_failure = None
+        self.tree = None
+        self.lose_ref_response = False
+        self.fail_ref = False
+        self.after_ref = None
 
     def call(self, method, path, data=None, **options):
         self.calls.append((method, path, data, options))
@@ -374,21 +378,32 @@ class ChatFakeGitHub:
             return self.branch
         if method == 'GET' and '/compare/main...' in path:
             return {'files': [{'filename': name} for name in self.changed]}
+        if method == 'GET' and '/git/commits/' in path:
+            sha = path.rsplit('/', 1)[1]
+            if sha == self.main:
+                return {'tree': {'sha': 'tree-main'}, 'parents': []}
+            return {'tree': {'sha': 'tree-new'}, 'parents': [{'sha': p} for p in self.parents]}
+        if method == 'POST' and path.endswith('/git/trees'):
+            assert data['base_tree'] == 'tree-main'
+            self.tree = {entry['path']: entry['content'] for entry in data['tree']}
+            return {'sha': 'tree-new'}
+        if method == 'POST' and path.endswith('/git/commits'):
+            assert data['tree'] == 'tree-new' and data['parents'] == [self.main]
+            return {'sha': 'c' * 40}
         if method == 'POST' and path.endswith('/git/refs'):
-            self.branch = {'object': {'sha': self.main}}
-            self.branch_texts = dict(self.before)
+            if self.fail_ref:
+                raise prs.ApiError('ref failed')
+            assert data['sha'] == 'c' * 40
+            self.branch = {'object': {'sha': 'c' * 40}}
+            self.branch_texts = {**self.before, **self.tree}
+            self.changed = sorted(self.tree)
+            self.parents = [self.main]
+            if self.after_ref:
+                self.after_ref(self)
+            if self.lose_ref_response:
+                self.lose_ref_response = False
+                raise prs.ApiError('lost response')
             return self.branch
-        if method == 'PUT' and '/contents/' in path:
-            if self.puts_before_failure is not None:
-                if self.puts_before_failure == 0:
-                    self.puts_before_failure = None
-                    raise prs.ApiError('lost response')
-                self.puts_before_failure -= 1
-            target = path.split('/contents/')[1]
-            self.branch_texts[target] = base64.b64decode(data['content']).decode()
-            self.changed.append(target)
-            self.branch = {'object': {'sha': 'e' * 40}}
-            return {}
         if method == 'POST' and path.endswith('/pulls'):
             pr = FakeGitHub.pr(NEW, 10)
             pr['head']['ref'] = 'auto/dev-image-chat-' + NEW[:7]
@@ -396,13 +411,16 @@ class ChatFakeGitHub:
             pr['title'] = data['title']
             self.pulls.append(pr)
             return pr
+        if method == 'PATCH' and '/pulls/' in path:
+            next(pr for pr in self.pulls if pr['number'] == int(path.rsplit('/', 1)[1]))['state'] = data['state']
+            return {}
         raise AssertionError('unexpected mocked API request')
 
     def writes(self):
         return [c for c in self.calls if c[0] != 'GET']
 
-    def puts(self):
-        return [c[1].split('/contents/')[1] for c in self.calls if c[0] == 'PUT']
+    def committed(self):
+        return self.branch_texts if self.branch else None
 
 
 def chat_pr(number=10):
@@ -456,15 +474,58 @@ class ChatTwoFileTests(unittest.TestCase):
             self.assertEqual((root / CHAT_API).read_text(), chat_fixture())
             self.assertEqual((root / CHAT_WORKER).read_text(), other)
 
-    def test_one_pr_changes_both_files_with_one_rollback_pair(self):
+    def test_local_write_failures_leave_no_partial_or_temporary_files(self):
+        def folder_with_files(root):
+            for rel in (CHAT_API, CHAT_WORKER):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(chat_fixture())
+        real_replace = os.replace
+        for failing_call in (1, 2):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(failing_call=failing_call):
+                root = Path(folder)
+                folder_with_files(root)
+                count = {'n': 0}
+
+                def replace(src, dst):
+                    count['n'] += 1
+                    if count['n'] == failing_call:
+                        raise OSError('synthetic')
+                    return real_replace(src, dst)
+                with patch.object(values.os, 'replace', replace), self.assertRaises(OSError):
+                    values.update_file(root, 'chat', 'sha-' + NEW, DIGEST)
+                self.assertEqual((root / CHAT_API).read_text(), chat_fixture())
+                self.assertEqual((root / CHAT_WORKER).read_text(), chat_fixture())
+                self.assertEqual(sorted(p.name for p in (root / CHAT_API).parent.iterdir()),
+                                 ['ureka-chat-worker.yaml', 'ureka-chat.yaml'])
+
+    def test_failed_restore_is_reported_for_manual_recovery(self):
+        real_replace = os.replace
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for rel in (CHAT_API, CHAT_WORKER):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(chat_fixture())
+            count = {'n': 0}
+
+            def replace(src, dst):
+                count['n'] += 1
+                if count['n'] >= 2:
+                    raise OSError('synthetic')
+                return real_replace(src, dst)
+            with patch.object(values.os, 'replace', replace), self.assertRaisesRegex(OSError, 'restore them manually'):
+                values.update_file(root, 'chat', 'sha-' + NEW, DIGEST)
+
+    def test_one_pr_changes_both_files_in_one_commit_with_one_rollback_pair(self):
         api = ChatFakeGitHub()
         self.assertTrue(prs.run(api, chat_inputs(), BOT).endswith('/pull/10'))
-        self.assertEqual(api.puts(), [CHAT_API, CHAT_WORKER])
-        self.assertEqual(len([c for c in api.writes() if c[1].endswith('/pulls')]), 1)
-        self.assertEqual(len([c for c in api.writes() if c[1].endswith('/git/refs')]), 1)
-        self.assertTrue(all(c[2]['branch'] == 'auto/dev-image-chat-' + NEW[:7] for c in api.writes() if c[0] == 'PUT'))
+        kinds = [(c[0], c[1].rsplit('/', 1)[1]) for c in api.writes()]
+        self.assertEqual(kinds, [('POST', 'trees'), ('POST', 'commits'), ('POST', 'refs'), ('POST', 'pulls')])
+        self.assertFalse([c for c in api.writes() if c[0] == 'PUT'])
         expected = values.patch_values(chat_fixture(), 'chat', 'sha-' + NEW, DIGEST)[0]
+        self.assertEqual(api.tree, {CHAT_API: expected, CHAT_WORKER: expected})
         self.assertEqual(api.branch_texts, {CHAT_API: expected, CHAT_WORKER: expected})
+        ref = next(c for c in api.writes() if c[1].endswith('/git/refs'))
+        self.assertEqual(ref[2]['ref'], 'refs/heads/auto/dev-image-chat-' + NEW[:7])
         body = api.pulls[0]['body']
         for value in (OLD, DIGEST, CHAT_API, CHAT_WORKER, 'prod'):
             self.assertIn(value, body)
@@ -504,59 +565,106 @@ class ChatTwoFileTests(unittest.TestCase):
         self.assertFalse(api.writes())
         self.assertEqual(len(api.pulls), 1)
 
-    def test_resume_after_only_first_file_written_writes_the_rest(self):
+    def test_failed_or_lost_ref_creation_is_safe_to_rerun(self):
         api = ChatFakeGitHub()
-        api.puts_before_failure = 1
+        api.fail_ref = True
         with self.assertRaises(prs.ApiError):
             prs.run(api, chat_inputs(), BOT)
-        self.assertEqual(api.changed, [CHAT_API])
+        self.assertIsNone(api.branch)
         self.assertFalse(api.pulls)
-        api.calls.clear()
-        prs.run(api, chat_inputs(), BOT)
-        self.assertEqual(api.puts(), [CHAT_WORKER])
-        self.assertFalse([c for c in api.writes() if c[0] == 'PATCH' or c[1].endswith('/git/refs')])
-        self.assertEqual(len(api.pulls), 1)
-        expected = values.patch_values(chat_fixture(), 'chat', 'sha-' + NEW, DIGEST)[0]
-        self.assertEqual(api.branch_texts, {CHAT_API: expected, CHAT_WORKER: expected})
-
-    def test_resume_after_branch_created_with_no_file_written(self):
-        api = ChatFakeGitHub()
-        api.puts_before_failure = 0
+        api.fail_ref = False
+        api.lose_ref_response = True
         with self.assertRaises(prs.ApiError):
             prs.run(api, chat_inputs(), BOT)
         api.calls.clear()
         prs.run(api, chat_inputs(), BOT)
-        self.assertEqual(api.puts(), [CHAT_API, CHAT_WORKER])
+        self.assertEqual([c[1].rsplit('/', 1)[1] for c in api.writes()], ['pulls'])
 
-    def test_partial_branch_with_human_edit_or_wrong_state_is_rejected(self):
-        def partial():
+    def test_existing_branch_that_is_not_the_single_expected_commit_is_rejected(self):
+        expected = values.patch_values(chat_fixture(), 'chat', 'sha-' + NEW, DIGEST)[0]
+
+        def prepared():
             api = ChatFakeGitHub()
-            api.puts_before_failure = 1
+            api.after_ref = lambda fake: (_ for _ in ()).throw(prs.ApiError('stop after branch'))
             with self.assertRaises(prs.ApiError):
                 prs.run(api, chat_inputs(), BOT)
+            api.after_ref = None
             api.calls.clear()
             return api
         cases = {}
-        api = partial()
-        api.branch_texts[CHAT_WORKER] += 'replicaCount: 9\n'
-        cases['human edit in pending file'] = api
-        api = partial()
-        api.branch_texts[CHAT_API] += 'replicaCount: 9\n'
-        cases['human edit in written file'] = api
-        api = partial()
-        api.changed.append('environments/eks/prod/ureka-chat.yaml')
-        cases['extra changed file'] = api
-        api = partial()
-        api.branch_texts = {CHAT_API: api.before[CHAT_API], CHAT_WORKER: api.branch_texts[CHAT_API]}
+        api = prepared()
+        api.branch_texts[CHAT_API] = chat_fixture()
         api.changed = [CHAT_WORKER]
-        cases['only worker written'] = api
-        api = partial()
-        api.branch_texts[CHAT_WORKER] = api.branch_texts[CHAT_WORKER].replace('sha-' + OLD, 'sha-' + 'e' * 40)
-        cases['pending file has other pair'] = api
+        cases['only worker written (human partial)'] = api
+        api = prepared()
+        api.branch_texts[CHAT_WORKER] = chat_fixture()
+        api.changed = [CHAT_API]
+        cases['only api written (human partial)'] = api
+        api = prepared()
+        api.branch_texts[CHAT_WORKER] = expected + 'replicaCount: 9\n'
+        cases['human edit'] = api
+        api = prepared()
+        api.changed = api.changed + ['environments/eks/prod/ureka-chat.yaml']
+        cases['extra changed file'] = api
+        api = prepared()
+        api.parents = ['9' * 40]
+        cases['commit not on current main'] = api
+        api = prepared()
+        api.parents = [api.main, '9' * 40]
+        cases['merge or extra parent'] = api
+        api = ChatFakeGitHub()
+        api.branch = {'object': {'sha': api.main}}
+        api.branch_texts = dict(api.before)
+        api.parents = []
+        cases['empty branch at main'] = api
         for name, api in cases.items():
             with self.subTest(name), self.assertRaises(values.InvalidInput):
                 prs.run(api, chat_inputs(), BOT)
             self.assertFalse(api.writes())
+
+    def test_branch_changed_after_commit_blocks_pr_and_keeps_previous_pr(self):
+        def race(fake):
+            fake.changed = fake.changed + ['environments/eks/prod/ureka-chat.yaml']
+        api = ChatFakeGitHub()
+        previous = FakeGitHub.pr(OLD, 2)
+        previous['body'] = prs.marker('chat', OLD) + '\n\nfixture'
+        previous['head']['ref'] = 'auto/dev-image-chat-' + OLD[:7]
+        api.pulls = [previous]
+        api.after_ref = race
+        with self.assertRaises(values.InvalidInput):
+            prs.run(api, chat_inputs(), BOT)
+        self.assertFalse([c for c in api.writes() if c[1].endswith('/pulls') or c[0] == 'PATCH'])
+        self.assertNotIn('state', previous)
+
+    def test_main_change_before_commit_rejects_without_writes(self):
+        api = ChatFakeGitHub()
+        reads = {'n': 0}
+        original = api.call
+
+        def moving(method, path, data=None, **options):
+            if method == 'GET' and path == prs.API + '/git/ref/heads/main':
+                reads['n'] += 1
+                if reads['n'] > 1:
+                    return {'object': {'sha': 'f' * 40}}
+            return original(method, path, data, **options)
+        api.call = moving
+        with self.assertRaises(values.InvalidInput):
+            prs.run(api, chat_inputs(), BOT)
+        self.assertFalse(api.writes())
+
+    def test_single_file_branch_changed_after_write_blocks_pr(self):
+        api = FakeGitHub()
+        original = api.call
+
+        def racing(method, path, data=None, **options):
+            result = original(method, path, data, **options)
+            if method == 'PUT':
+                api.files = api.files + [{'filename': 'environments/eks/prod/ureka-recommend.yaml'}]
+            return result
+        api.call = racing
+        with self.assertRaises(values.InvalidInput):
+            prs.run(api, inputs(), BOT)
+        self.assertFalse(api.pulls)
 
     def test_single_file_service_still_writes_one_file(self):
         api = FakeGitHub()

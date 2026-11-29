@@ -77,6 +77,36 @@ def pr_body(values, old_tag, old_digest, paths=()):
             + '- 이전 tag: `' + old_tag + '`\n- 이전 digest: `' + old_digest + '`\n')
 
 
+def verify_files(api, branch, paths, after):
+    """The branch must hold exactly the expected text in the target files and change nothing else."""
+    for path in paths:
+        current = api.call('GET', API + '/contents/' + path + '?ref=' + branch)
+        if base64.b64decode(current['content']).decode('utf-8') != after[path]:
+            raise InvalidInput('existing branch differs; manual review required')
+    files = [item['filename'] for item in api.call('GET', API + '/compare/main...' + branch).get('files', [])]
+    if sorted(files) != sorted(paths):
+        raise InvalidInput('existing branch differs; manual review required')
+
+
+def check_branch(api, branch, main_sha, paths, after, head):
+    commit = api.call('GET', API + '/git/commits/' + head)
+    if [parent.get('sha') for parent in commit.get('parents', [])] != [main_sha]:
+        raise InvalidInput('existing branch differs; manual review required')
+    verify_files(api, branch, paths, after)
+
+
+def create_commit(api, main_sha, service, paths, after):
+    base_tree = api.call('GET', API + '/git/commits/' + main_sha)['tree']['sha']
+    tree = api.call('POST', API + '/git/trees', {
+        'base_tree': base_tree,
+        'tree': [{'path': path, 'mode': '100644', 'type': 'blob', 'content': after[path]} for path in paths]})
+    commit = api.call('POST', API + '/git/commits', {
+        'message': 'chore: EKS dev ' + service + ' 이미지 갱신 (자동)', 'tree': tree['sha'], 'parents': [main_sha]})
+    if not re.fullmatch(r'[0-9a-f]{40}', commit['sha']):
+        raise InvalidInput('invalid commit')
+    return commit['sha']
+
+
 def run(api, values, bot):
     validate(**values)
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*\[bot\]', bot):
@@ -110,32 +140,43 @@ def run(api, values, bot):
     if any(not owned_sha(pr, service, bot) for pr in matching):
         raise InvalidInput('branch has a non-automation PR; refusing to modify it')
     existing = api.call('GET', API + '/git/ref/heads/' + branch, absent=True)
-    pending = list(paths)
-    if existing:
-        # Reruns never force-push/reset an existing branch. Refuse human edits or SHA7 collisions.
-        texts = {path: base64.b64decode(api.call('GET', API + '/contents/' + path + '?ref=' + branch)['content']).decode('utf-8')
-                 for path in paths}
-        files = [item['filename'] for item in api.call('GET', API + '/compare/main...' + branch).get('files', [])]
-        # Only our own write order is accepted: a prefix of files at the new text, the rest still untouched.
-        done = 0
-        while done < len(paths) and texts[paths[done]] == after[paths[done]]:
-            done += 1
-        untouched = done == 0 and existing['object']['sha'] == main_sha
-        if (any(texts[path] != before[path] for path in paths[done:])
-                or (not untouched and sorted(files) != sorted(paths[:done]))
-                or (done == 0 and not untouched)):
-            raise InvalidInput('existing branch differs; manual review required')
-        # A branch whose later writes failed is resumed from the first untouched file.
-        pending = list(paths[done:])
-    # Detect base changes before writes. A rerun reads the new main instead of racing a deployment.
-    if api.call('GET', API + '/git/ref/heads/main')['object']['sha'] != main_sha:
-        raise InvalidInput('main changed; rerun after reading new state')
-    if not existing:
-        api.call('POST', API + '/git/refs', {'ref': 'refs/heads/' + branch, 'sha': main_sha})
-    for path in pending:
-        api.call('PUT', API + '/contents/' + path, {
-            'branch': branch, 'message': 'chore: EKS dev ' + service + ' 이미지 갱신 (자동)',
-            'sha': originals[path]['sha'], 'content': base64.b64encode(after[path].encode()).decode()})
+    if len(paths) > 1:
+        # Several files go in ONE commit created before the branch exists, so the branch never
+        # shows a half-written state. Any existing branch must be exactly that one commit.
+        if existing:
+            check_branch(api, branch, main_sha, paths, after, existing['object']['sha'])
+        elif api.call('GET', API + '/git/ref/heads/main')['object']['sha'] != main_sha:
+            raise InvalidInput('main changed; rerun after reading new state')
+        else:
+            commit = create_commit(api, main_sha, service, paths, after)
+            api.call('POST', API + '/git/refs', {'ref': 'refs/heads/' + branch, 'sha': commit})
+    else:
+        path = paths[0]
+        write_content = not existing
+        if existing:
+            # Reruns never force-push/reset an existing branch. Refuse human edits or SHA7 collisions.
+            current = api.call('GET', API + '/contents/' + path + '?ref=' + branch)
+            text = base64.b64decode(current['content']).decode('utf-8')
+            files = api.call('GET', API + '/compare/main...' + branch).get('files', [])
+            if existing['object']['sha'] == main_sha and text == before[path]:
+                # Resume a branch creation whose subsequent contents write failed.
+                write_content = True
+            elif text != after[path] or len(files) != 1 or files[0]['filename'] != path:
+                raise InvalidInput('existing branch differs; manual review required')
+        # Detect base changes before writes. A rerun reads the new main instead of racing a deployment.
+        if api.call('GET', API + '/git/ref/heads/main')['object']['sha'] != main_sha:
+            raise InvalidInput('main changed; rerun after reading new state')
+        if not existing:
+            api.call('POST', API + '/git/refs', {'ref': 'refs/heads/' + branch, 'sha': main_sha})
+        if write_content:
+            api.call('PUT', API + '/contents/' + path, {
+                'branch': branch, 'message': 'chore: EKS dev ' + service + ' 이미지 갱신 (자동)',
+                'sha': originals[path]['sha'], 'content': base64.b64encode(after[path].encode()).decode()})
+    # Re-read the final branch before any PR is created or any older PR is closed.
+    head = api.call('GET', API + '/git/ref/heads/' + branch)['object']['sha']
+    verify_files(api, branch, paths, after)
+    if api.call('GET', API + '/git/ref/heads/' + branch)['object']['sha'] != head:
+        raise InvalidInput('branch changed during verification; rerun')
     if matching:
         pr = matching[0]
         # Preserve the original rollback pair/body on idempotent reruns.
