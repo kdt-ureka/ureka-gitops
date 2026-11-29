@@ -7,6 +7,11 @@
 ## 변경·승인 범위
 
 - `environments/eks/dev/ureka-<service>.yaml`의 image repository를 확인하고 tag·digest 두 줄만 바꿉니다.
+- **chat은 두 파일을 함께 바꿉니다.** API(`ureka-chat.yaml`)와 워커(`ureka-chat-worker.yaml`)가 같은 이미지를
+  쓰므로 한 브랜치·한 PR에서 둘 다 갱신합니다(파일마다 커밋 하나씩, PR에는 이 두 파일만 포함). 두 파일의 현재
+  tag·digest 쌍이 서로 같지 않거나 한쪽 repository·형식이 기대와 다르면 덮어쓰지 않고 거절합니다.
+  대상 파일 목록은 코드의 고정 상수이며 나머지 서비스는 파일 하나입니다. 첫 파일만 써진 채 중단되면 같은 입력의
+  재실행이 남은 파일만 이어서 쓰고, 사람 편집이나 예상 밖 상태면 중단합니다.
 - 태그는 `sha-` + 소스 SHA 40자리, digest는 `sha256:` + 64자리 소문자 hex입니다.
   태그와 소스 SHA가 같아야 하며, 소스 repo·게시 run URL은 호출자 main push와 일치해야 합니다.
 - kind·EC2·prod 파일과 레지스트리 주소는 바꾸지 않습니다. ECR URL·계정 정보는 이 흐름으로 전달하지 않습니다.

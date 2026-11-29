@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 
-from update_image_values import InvalidInput, image_path, inputs_from_env, patch_values, validate
+from update_image_values import InvalidInput, image_paths, inputs_from_env, patch_all, validate
 
 REPO = 'kdt-ureka/ureka-gitops'
 API = 'repos/' + REPO
@@ -65,12 +65,13 @@ def is_newer(api, source_repo, old, new):
     return True
 
 
-def pr_body(values, old_tag, old_digest):
+def pr_body(values, old_tag, old_digest, paths=()):
     service, sha = values['service'], values['source_sha']
     return (marker(service, sha) + '\n\n'
             + '서비스 커밋: https://github.com/' + values['source_repo'] + '/commit/' + sha + '\n'
             + '게시 CI: ' + values['source_run_url'] + '\n\n'
             + '- tag: `' + values['tag'] + '`\n- digest: `' + values['digest'] + '`\n\n'
+            + ('변경 파일(같은 이미지 쌍): ' + ', '.join('`' + p + '`' for p in paths) + '\n\n' if len(paths) > 1 else '')
             + 'EKS dev만 변경합니다. prod는 dev 확인 뒤 별도 PR로 승격합니다. kind는 변경하지 않습니다.\n\n'
             + '되돌리기: 이 PR을 revert하거나 아래 이전 쌍을 별도 PR로 복원합니다.\n'
             + '- 이전 tag: `' + old_tag + '`\n- 이전 digest: `' + old_digest + '`\n')
@@ -81,14 +82,14 @@ def run(api, values, bot):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*\[bot\]', bot):
         raise InvalidInput('invalid app actor')
     service, sha = values['service'], values['source_sha']
-    path = image_path(service)
+    paths = image_paths(service)
     branch = 'auto/dev-image-' + service + '-' + sha[:7]
     main_sha = api.call('GET', API + '/git/ref/heads/main')['object']['sha']
     if not re.fullmatch(r'[0-9a-f]{40}', main_sha):
         raise InvalidInput('invalid base commit')
-    original = api.call('GET', API + '/contents/' + path + '?ref=' + main_sha)
-    before = base64.b64decode(original['content']).decode('utf-8')
-    after, old_tag, old_digest = patch_values(before, service, values['tag'], values['digest'])
+    originals = {path: api.call('GET', API + '/contents/' + path + '?ref=' + main_sha) for path in paths}
+    before = {path: base64.b64decode(originals[path]['content']).decode('utf-8') for path in paths}
+    after, old_tag, old_digest = patch_all(before, service, values['tag'], values['digest'])
     if after == before:
         return 'already deployed to dev; no PR needed'
     if old_tag == values['tag']:
@@ -109,27 +110,32 @@ def run(api, values, bot):
     if any(not owned_sha(pr, service, bot) for pr in matching):
         raise InvalidInput('branch has a non-automation PR; refusing to modify it')
     existing = api.call('GET', API + '/git/ref/heads/' + branch, absent=True)
-    write_content = not existing
+    pending = list(paths)
     if existing:
         # Reruns never force-push/reset an existing branch. Refuse human edits or SHA7 collisions.
-        current = api.call('GET', API + '/contents/' + path + '?ref=' + branch)
-        text = base64.b64decode(current['content']).decode('utf-8')
-        comparison = api.call('GET', API + '/compare/main...' + branch)
-        files = comparison.get('files', [])
-        if existing['object']['sha'] == main_sha and text == before:
-            # Resume a branch creation whose subsequent contents write failed.
-            write_content = True
-        elif text != after or len(files) != 1 or files[0]['filename'] != path:
+        texts = {path: base64.b64decode(api.call('GET', API + '/contents/' + path + '?ref=' + branch)['content']).decode('utf-8')
+                 for path in paths}
+        files = [item['filename'] for item in api.call('GET', API + '/compare/main...' + branch).get('files', [])]
+        # Only our own write order is accepted: a prefix of files at the new text, the rest still untouched.
+        done = 0
+        while done < len(paths) and texts[paths[done]] == after[paths[done]]:
+            done += 1
+        untouched = done == 0 and existing['object']['sha'] == main_sha
+        if (any(texts[path] != before[path] for path in paths[done:])
+                or (not untouched and sorted(files) != sorted(paths[:done]))
+                or (done == 0 and not untouched)):
             raise InvalidInput('existing branch differs; manual review required')
+        # A branch whose later writes failed is resumed from the first untouched file.
+        pending = list(paths[done:])
     # Detect base changes before writes. A rerun reads the new main instead of racing a deployment.
     if api.call('GET', API + '/git/ref/heads/main')['object']['sha'] != main_sha:
         raise InvalidInput('main changed; rerun after reading new state')
     if not existing:
         api.call('POST', API + '/git/refs', {'ref': 'refs/heads/' + branch, 'sha': main_sha})
-    if write_content:
+    for path in pending:
         api.call('PUT', API + '/contents/' + path, {
             'branch': branch, 'message': 'chore: EKS dev ' + service + ' 이미지 갱신 (자동)',
-            'sha': original['sha'], 'content': base64.b64encode(after.encode()).decode()})
+            'sha': originals[path]['sha'], 'content': base64.b64encode(after[path].encode()).decode()})
     if matching:
         pr = matching[0]
         # Preserve the original rollback pair/body on idempotent reruns.
@@ -137,7 +143,7 @@ def run(api, values, bot):
         pr = api.call('POST', API + '/pulls', {
             'base': 'main', 'head': branch,
             'title': 'chore: EKS dev ' + service + ' 이미지를 ' + sha[:7] + '로 갱신 (자동)',
-            'body': pr_body(values, old_tag, old_digest)})
+            'body': pr_body(values, old_tag, old_digest, paths)})
     # Create/verify the replacement first; never close the only proposal before a new PR exists.
     for old in own:
         if old['number'] != pr['number']:

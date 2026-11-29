@@ -5,7 +5,11 @@ import os
 from pathlib import Path
 import re
 
-SERVICES = frozenset(('auth', 'chat', 'content', 'ops', 'recommend', 'frontend'))
+# Fixed target files per service. Only chat has two (API and worker share one image).
+IMAGE_FILES = {name: ('environments/eks/dev/ureka-' + name + '.yaml',)
+               for name in ('auth', 'chat', 'content', 'ops', 'recommend', 'frontend')}
+IMAGE_FILES['chat'] += ('environments/eks/dev/ureka-chat-worker.yaml',)
+SERVICES = frozenset(IMAGE_FILES)
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,14 +32,21 @@ def validate(service, tag, digest, source_repo, source_sha, source_run_url):
         raise InvalidInput('invalid source run URL')
 
 
-def image_path(service):
+def image_paths(service):
     if service not in SERVICES:
         raise InvalidInput('service is not allowed')
-    return 'environments/eks/dev/ureka-' + service + '.yaml'
+    return IMAGE_FILES[service]
+
+
+def image_path(service):
+    paths = image_paths(service)
+    if len(paths) != 1:
+        raise InvalidInput('service has several image files')
+    return paths[0]
 
 
 def patch_values(text, service, tag, digest):
-    image_path(service)
+    image_paths(service)
     if not re.fullmatch(r'sha-[0-9a-f]{40}', tag) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
         raise InvalidInput('invalid image pair')
     lines = text.splitlines(keepends=True)
@@ -64,16 +75,41 @@ def patch_values(text, service, tag, digest):
     return ''.join(lines), old_tag, old_digest
 
 
+def patch_all(texts, service, tag, digest):
+    """Patch every target file of a service; all files must hold the same current pair."""
+    paths = image_paths(service)
+    if set(texts) != set(paths):
+        raise InvalidInput('files do not match the service target list')
+    afters, pairs = {}, set()
+    for path in paths:
+        afters[path], old_tag, old_digest = patch_values(texts[path], service, tag, digest)
+        pairs.add((old_tag, old_digest))
+    if len(pairs) != 1:
+        raise InvalidInput('image files hold different current pairs')
+    old_tag, old_digest = pairs.pop()
+    return afters, old_tag, old_digest
+
+
 def update_file(root, service, tag, digest):
     root = Path(root).resolve()
-    path = root / image_path(service)
-    if path.is_symlink() or path.resolve() != path or not path.is_file():
-        raise InvalidInput('target must be a regular file inside the fixed dev path')
-    before = path.read_text()
-    after, old_tag, old_digest = patch_values(before, service, tag, digest)
-    if after != before:
-        path.write_text(after)
-    return after != before, old_tag, old_digest
+    befores = {}
+    for rel in image_paths(service):
+        path = root / rel
+        if path.is_symlink() or path.resolve() != path or not path.is_file():
+            raise InvalidInput('target must be a regular file inside the fixed dev path')
+        befores[rel] = path.read_text()
+    afters, old_tag, old_digest = patch_all(befores, service, tag, digest)
+    written = []
+    try:
+        for rel, after in afters.items():
+            if after != befores[rel]:
+                (root / rel).write_text(after)
+                written.append(rel)
+    except OSError:
+        for rel in written:
+            (root / rel).write_text(befores[rel])
+        raise
+    return bool(written), old_tag, old_digest
 
 
 def inputs_from_env():
