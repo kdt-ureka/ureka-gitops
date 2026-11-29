@@ -260,3 +260,57 @@ UREKA_RUN_AWS_READONLY_SMOKE=1 python3 -m unittest discover -s tests/eks -p test
 
 실환경 최초 재생성 때 plan/apply·DB·ALB/WAF·DNS·잔존과 시간을 직접 검증한다.
 검증 전이므로 이 문서에는 실제 켜기·끄기 소요 숫자를 적지 않는다.
+
+### 선택형 EKS 기동 자동화
+
+`up --automate-up`을 선택하면 kubeconfig 갱신, Argo CD 앱 등록·동기화,
+기동 준비 상태 확인을 같은 실행 ID로 이어서 처리한다. 실행 전에 병합된
+`origin/main`과 같은 깨끗한 체크아웃을 준비한다. 첫 자동 단계에서 그 Git
+커밋을 상태에 저장하고, Git에서 가져오는 앱은 Argo CD가 같은 커밋을 실제로
+비교했는지 확인한다. main이 실행 중 바뀌어 이어가기 어렵다면 기존 수동 절차로
+전환하고 배포할 변경을 다시 검토한다.
+
+```sh
+# 로컬 순서 미리 보기
+python3 scripts/eks/lifecycle.py up --plan-only --automate-up
+
+# 프로필, 승인 계정, 관리 API IP는 앞의 운영 준비 절차에 따라 입력
+# 날짜가 바뀌어도 아래의 같은 실행 ID를 사용
+python3 scripts/eks/lifecycle.py up --automate-up --confirm-cluster ureka-eks --run-id YYYYMMDD
+```
+
+- 계정·리전·EKS·Terraform 출력 및 생성할 kubeconfig를 대조한 뒤,
+  AWS CLI가 kubeconfig와 current-context를 갱신한다. 같은 이름의 별칭이 다른
+  클러스터를 가리키면 기존 항목을 보존하고 멈춘다.
+- 앱 작업은 이미 승인된 EKS 접근 권한으로 Kubernetes Application API를 호출한다.
+  macOS에서는 초기 admin 암호를 표준 입력으로 키체인의 `Ureka Argo CD <context>`
+  항목에 저장한 뒤에만 초기 Secret을 삭제한다. 키체인 저장 실패나 macOS 외
+  환경에서는 초기 Secret을 보존하고 기존 운영 절차로 돌아간다. 암호는 앱 동기화에
+  사용하지 않는다.
+- Rollouts·ESO, root, dev 비밀, prod 비밀, 서비스, LBC, Ingress, ALB 정책, 타깃
+  순으로 진행한다. 기존의 root·비밀·LBC 등록 도구가 수행하는 대상 확인을 재사용한다.
+  이미 등록된 앱의 설정과 이미 요청한 Sync를 재개 시점에 다시 생성하지 않는다.
+- prod 비밀 앱, 업무 앱과 데이터·기본 네트워크 정책, 공개 Ingress, ALB CIDR을
+  반영한 prod 네트워크 정책은 각각 별도 승인이다. 단계의 앱과 Git 변경을
+  검토한 뒤 자동화 명령에 표시된 `--confirm-prod-sync 단계:커밋`을 추가한다.
+  승인값은 다음 단계에 적용되지 않는다. 재개 시 아직 요청하지 않은 Sync가
+  남아 있으면 해당 단계의 승인값을 다시 넘긴다.
+- dev와 prod의 auth 카나리가 일시 정지되면 상태를 확인하고 운영자가 승인한 뒤
+  기존 Rollouts CLI로 해당 환경의 카나리를 승격한다. dev 카나리가 완료된 뒤에
+  prod 서비스 Sync로 진행한다.
+- 기존 Terraform plan 검토·적용 승인, data SG 변경, Argo CD 설치,
+  필요한 prod 비밀 입력과 DB 부트스트랩·content 확인/복사는 운영자가 담당한다.
+  `--execute`가 필요한 경우 자동화 옵션과 prod 승인값을 빼고 같은 실행 ID로
+  기존 명령을 사용한다. 공개 범위는 testers이며 open 전환과 종료는 별도 운영 절차다.
+- dev의 두 Secrets Manager 묶음이 이미 있고 EC2의 임시 복사 IAM 정책이 제거됐으며
+  data 복사 스위치가 꺼져 있으면 EC2를 켤 필요가 없다. 비밀이 없거나 임시 권한
+  정리가 끝나지 않으면 해당 단계에서 멈춘다.
+- `--wait-timeout`은 자동 단계별 폴링 제한이며 기본 600초다. 폴링 중인 하위
+  명령에도 별도 제한이 있다. Sync 실패·권한 오류가 있으면 하위 원본을 출력하지
+  않은 상태에서 해당 단계에서 멈춘다. SSO 만료 안내가 나오면 다시 로그인하고
+  같은 실행 ID로 진행한다. 수동 복구할 때는 자동화와 prod 승인 옵션을 빼고
+  같은 실행 ID를 사용한다.
+- 요약은 실행 ID의 전체 경과, 폴링을 제외한 단계 작업, 폴링 사이 대기,
+  단계 밖 경과와 사람 확인 지점에서 멈춘 횟수를 표시한다. 단계 밖 경과에는
+  재개 전 간격과 단계 사이 처리가 포함된다. 실제로 수행한 수동 작업의 개수나
+  작업 시간은 이 숫자에서 추산하지 않는다.
