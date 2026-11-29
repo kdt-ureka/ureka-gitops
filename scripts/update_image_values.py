@@ -4,6 +4,8 @@ import argparse
 import os
 from pathlib import Path
 import re
+import stat
+import tempfile
 
 # Fixed target files per service. Only chat has two (API and worker share one image).
 IMAGE_FILES = {name: ('environments/eks/dev/ureka-' + name + '.yaml',)
@@ -14,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class InvalidInput(ValueError):
+    pass
+
+
+class RestoreFailed(OSError):
     pass
 
 
@@ -119,16 +125,19 @@ def update_file(root, service, tag, digest):
             for rel in replaced:
                 os.replace(stage(root / rel, befores[rel]), root / rel)
         except OSError:
-            raise OSError('image files may be inconsistent; restore them manually') from None
+            raise RestoreFailed('image files may be inconsistent; restore them manually') from None
         raise
     return bool(changed), old_tag, old_digest
 
 
 def stage(target, text):
-    temp = target.with_name('.' + target.name + '.image-update.tmp')
+    """Write the full text to a new, uniquely named file beside target (never follows a planted name)."""
+    handle, name = tempfile.mkstemp(prefix='.' + target.name + '.', suffix='.tmp', dir=target.parent)
+    temp = Path(name)
     try:
-        with open(temp, 'w') as handle:
-            handle.write(text)
+        with os.fdopen(handle, 'w') as out:
+            out.write(text)
+        os.chmod(temp, stat.S_IMODE(target.stat().st_mode))
     except OSError:
         discard([temp])
         raise
@@ -159,6 +168,8 @@ def main():
         if not args.validate_only:
             changed, _, _ = update_file(ROOT, values['service'], values['tag'], values['digest'])
             print('dev image updated' if changed else 'dev image unchanged')
+    except RestoreFailed:
+        parser.exit(1, 'Image files may be inconsistent; restore them from git manually. No input values printed.\n')
     except (InvalidInput, OSError):
         parser.exit(1, 'Image input/values validation failed; no input values printed.\n')
 

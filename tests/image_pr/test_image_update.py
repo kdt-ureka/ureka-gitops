@@ -512,8 +512,61 @@ class ChatTwoFileTests(unittest.TestCase):
                 if count['n'] >= 2:
                     raise OSError('synthetic')
                 return real_replace(src, dst)
-            with patch.object(values.os, 'replace', replace), self.assertRaisesRegex(OSError, 'restore them manually'):
+            with patch.object(values.os, 'replace', replace), self.assertRaisesRegex(values.RestoreFailed, 'restore them manually'):
                 values.update_file(root, 'chat', 'sha-' + NEW, DIGEST)
+
+    def test_planted_temp_symlink_is_not_followed_and_modes_are_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for rel in (CHAT_API, CHAT_WORKER):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(chat_fixture())
+                os.chmod(root / rel, 0o644)
+            outside = root / 'outside.txt'
+            outside.write_text('untouched')
+            for name in ('.ureka-chat.yaml.image-update.tmp', '.ureka-chat.yaml.tmp'):
+                (root / CHAT_API).parent.joinpath(name).symlink_to(outside)
+            values.update_file(root, 'chat', 'sha-' + NEW, DIGEST)
+            self.assertEqual(outside.read_text(), 'untouched')
+            for rel in (CHAT_API, CHAT_WORKER):
+                self.assertFalse((root / rel).is_symlink())
+                self.assertEqual(os.stat(root / rel).st_mode & 0o777, 0o644)
+
+    def test_temp_write_failure_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for rel in (CHAT_API, CHAT_WORKER):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(chat_fixture())
+            real = values.stage
+            calls = {'n': 0}
+
+            def stage(target, text):
+                calls['n'] += 1
+                if calls['n'] == 2:
+                    raise OSError('synthetic')
+                return real(target, text)
+            with patch.object(values, 'stage', stage), self.assertRaises(OSError):
+                values.update_file(root, 'chat', 'sha-' + NEW, DIGEST)
+            self.assertEqual({p.name for p in (root / CHAT_API).parent.iterdir()},
+                             {'ureka-chat.yaml', 'ureka-chat-worker.yaml'})
+            self.assertEqual((root / CHAT_API).read_text(), chat_fixture())
+
+    def test_cli_prints_fixed_manual_recovery_warning_without_values(self):
+        env = {'IMAGE_SERVICE': 'chat', 'IMAGE_TAG': 'sha-' + NEW, 'IMAGE_DIGEST': DIGEST,
+               'SOURCE_REPO': 'kdt-ureka/ureka-chat', 'SOURCE_SHA': NEW,
+               'SOURCE_RUN_URL': chat_inputs()['source_run_url']}
+        for error, expected in ((values.RestoreFailed('private-detail'), 'restore them from git manually'),
+                                (OSError('private-detail'), 'validation failed')):
+            err = io.StringIO()
+            with patch.dict(os.environ, env, clear=True), patch.object(values, 'update_file', side_effect=error), \
+                    patch.object(sys, 'argv', ['update_image_values.py']), \
+                    contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+                values.main()
+            self.assertEqual(raised.exception.code, 1)
+            self.assertIn(expected, err.getvalue())
+            for secret in ('private-detail', NEW, DIGEST):
+                self.assertNotIn(secret, err.getvalue())
 
     def test_one_pr_changes_both_files_in_one_commit_with_one_rollback_pair(self):
         api = ChatFakeGitHub()
