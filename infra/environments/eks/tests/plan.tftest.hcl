@@ -171,3 +171,26 @@ run "rejects_bad_account" {
   variables { allowed_account_ids = ["invalid"] }
   expect_failures = [var.allowed_account_ids]
 }
+run "fluent_bit_writes_only_app_log_group" {
+  command = apply
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role.fluent_bit.assume_role_policy).Statement) == 1 &&
+      jsondecode(aws_iam_role.fluent_bit.assume_role_policy).Statement[0].Action == "sts:AssumeRoleWithWebIdentity" &&
+      jsondecode(aws_iam_role.fluent_bit.assume_role_policy).Statement[0].Principal.Federated == aws_iam_openid_connect_provider.this.arn &&
+      jsondecode(aws_iam_role.fluent_bit.assume_role_policy).Statement[0].Condition.StringEquals["${local.oidc_host}:sub"] == "system:serviceaccount:logging:fluent-bit" &&
+      jsondecode(aws_iam_role.fluent_bit.assume_role_policy).Statement[0].Condition.StringEquals["${local.oidc_host}:aud"] == "sts.amazonaws.com" &&
+      length(keys(jsondecode(aws_iam_role.fluent_bit.assume_role_policy).Statement[0].Condition)) == 1
+    )
+    error_message = "Fluent Bit trust must be exactly logging:fluent-bit with the STS audience (StringEquals only)."
+  }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role_policy.fluent_bit.policy).Statement) == 1 &&
+      jsondecode(aws_iam_role_policy.fluent_bit.policy).Statement[0].Effect == "Allow" &&
+      toset(jsondecode(aws_iam_role_policy.fluent_bit.policy).Statement[0].Action) == toset(["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"]) &&
+      jsondecode(aws_iam_role_policy.fluent_bit.policy).Statement[0].Resource == ["arn:aws:logs:ap-northeast-2:123456789012:log-group:/ureka/eks/app:*"]
+    )
+    error_message = "Fluent Bit may only create streams and put events in /ureka/eks/app (no group create, retention or delete)."
+  }
+}
