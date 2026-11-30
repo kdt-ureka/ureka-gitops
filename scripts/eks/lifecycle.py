@@ -654,6 +654,9 @@ def summary(state):
     print(f'작업 합계: {total:.2f}초 (사람 대기 시간 제외)')
     elapsed = (datetime.fromisoformat(state.get('finished', now())) - datetime.fromisoformat(state['started'])).total_seconds()
     print(f'전체 경과: {elapsed:.2f}초 (중간 사람 대기 시간 포함, 완료 전에는 잠정값)')
+    if 'automation' in state:
+        from up_automation import print_measurements
+        print_measurements(state, elapsed, total)
 
 
 def workflow(args, live, path):
@@ -662,6 +665,10 @@ def workflow(args, live, path):
         state = json.loads(path.read_text()) if path.exists() else dict(version=1, direction=args.direction, started=now(), steps={}, receipts={})
         if state.get('version') != 1 or state.get('direction') != args.direction:
             raise SafeError('다른 형식/방향의 상태 파일입니다.')
+        automation = getattr(args, 'automate_up', False)
+        if automation:
+            state.setdefault('automation', {})
+            save(path, state)
         live.identity()
         if args.direction == 'down' and live.cluster() is not None:
             # Before even the first cleanup hint/check, tie context to the actual Terraform state.
@@ -690,6 +697,8 @@ def workflow(args, live, path):
             entry = state['steps'].setdefault(step.key, dict(attempts=[], result='pending'))
             start, wall = now(), time.monotonic()
             outcome = 'failed'
+            if automation:
+                live.poll_seconds = 0.0
             try:
                 if args.direction == 'down' and step.key != 'residue' and live.cluster() is not None:
                     live.destination()
@@ -701,7 +710,10 @@ def workflow(args, live, path):
                     state['receipts'].pop('content', None)
                     save(path, state)
                 # Fresh checks, even for previously successful steps; never trust a step flag.
-                if live.check(step.key, state) and not force_verify:
+                automated = live.advance(step, state, path) if automation else None
+                if automated is not None:
+                    outcome = automated
+                elif live.check(step.key, state) and not force_verify:
                     outcome = 'skipped'
                 elif args.execute == step.key and not executed:
                     print('실행 중:', step.key, step.title, flush=True)
@@ -720,6 +732,9 @@ def workflow(args, live, path):
                 attempt = dict(started=start, finished=now(), seconds=round(time.monotonic()-wall, 3), result=outcome)
                 if step.key in ('public-infra', 'alb-policy', 'targets'):
                     attempt['binding'] = state['binding']
+                if 'automation' in state:
+                    attempt['poll_seconds'] = round(live.poll_seconds, 3) if automation else 0.0
+                    attempt['operator_checkpoint'] = outcome == 'waiting'
                 entry['attempts'].append(attempt)
                 save(path, state)
                 if outcome == 'failed':
@@ -728,9 +743,12 @@ def workflow(args, live, path):
                     summary(state)
             if outcome == 'waiting':
                 print('여기서 멈춤:', step.key, step.title)
-                print(step.hint)
-                if step.tool or step.key == 'alb-policy':
-                    print('한 단계 실행: 같은 명령에 --execute', step.key, '및 해당 --confirm-env/--confirm-cluster 추가. 자동 승인 없음.')
+                if automated is None:
+                    print(step.hint)
+                    if step.tool or step.key == 'alb-policy':
+                        print('한 단계 실행: 같은 명령에 --execute', step.key, '및 해당 --confirm-env/--confirm-cluster 추가. 자동 승인 없음.')
+                else:
+                    print('위 확인 안내를 따르세요. 수동 절차로 전환할 때는 --automate-up을 빼고 같은 실행 ID를 쓰세요.')
                 summary(state)
                 return 2
         state['finished'] = now()
@@ -740,6 +758,8 @@ def workflow(args, live, path):
 
 
 def main(argv=None):
+    import up_automation as automation
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('direction', choices=('up', 'down'))
     parser.add_argument('--plan-only', action='store_true')
@@ -755,13 +775,17 @@ def main(argv=None):
     parser.add_argument('--verify-existing', action='store_true', help='content 단계에서 기존 prod를 읽기 전용 대조, COPY 없음')
     parser.add_argument('--confirm-env', choices=('dev', 'prod'))
     parser.add_argument('--confirm-cluster')
+    automation.add_arguments(parser)
     args = parser.parse_args(argv)
     if args.plan_only:
+        automation.validate_arguments(parser, args)
         for i, s in enumerate(UP if args.direction == 'up' else DOWN, 1):
-            print(f'{i:02d}. {s.key}: {s.title}\n   전제/확인: {s.hint}')
+            hint = automation.plan_hint(s) if args.automate_up else s.hint
+            print(f'{i:02d}. {s.key}: {s.title}\n   전제/확인: {hint}')
         print('외부 호출·파일 생성 없음. 각 단계는 실제 상태 확인 → 필요 시 사람 승인 실행 → 결과 확인. state: .local/eks/<up|down>-<날짜>/state.json')
         return 0
     try:
+        automation.validate_arguments(parser, args)
         account = os.environ.get('UREKA_EXPECTED_ACCOUNT_ID', '')
         if not re.fullmatch(r'[0-9]{12}', account) or not args.profile:
             raise SafeError('프로필과 read -s로 입력한 UREKA_EXPECTED_ACCOUNT_ID가 필요합니다.')
@@ -771,6 +795,8 @@ def main(argv=None):
         if not re.fullmatch(r'[0-9]{8}(?:-[0-9]{6})?', run_id):
             raise SafeError('run-id는 YYYYMMDD 또는 YYYYMMDD-HHMMSS 형식입니다.')
         args.expected_account_id = account
+        if args.automate_up:
+            return automation.run_workflow(args, ROOT / '.local/eks' / f'up-{run_id}' / 'state.json', run_id)
         return workflow(args, Live(args), ROOT / '.local/eks' / f'{args.direction}-{run_id}' / 'state.json')
     except (SafeError, OSError, ValueError, KeyError, TypeError, IndexError, KeyboardInterrupt):
         # Exceptions can embed a sensitive path/value; deliberately do not interpolate them.
@@ -779,4 +805,6 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    # The opt-in implementation imports the same lifecycle classes as tests and callers.
+    sys.modules.setdefault('lifecycle', sys.modules[__name__])
     sys.exit(main())
