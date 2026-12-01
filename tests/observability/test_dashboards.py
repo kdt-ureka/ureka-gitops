@@ -13,7 +13,7 @@ class DashboardNamespaces(unittest.TestCase):
             board = json.loads(path.read_text())
             for panel in board['panels']:
                 for target in panel.get('targets', []):
-                    self.assertIsNone(re.search(r'namespace="[^"$]', target['expr']),
+                    self.assertIsNone(re.search(r'namespace=~?"[^"$]', target['expr']),
                                       f"{path.name} / {panel['title']}")
 
     def test_service_health_defaults_to_dev_and_prod(self):
