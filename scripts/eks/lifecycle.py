@@ -82,6 +82,7 @@ aws_iam_role.cluster aws_iam_role_policy_attachment.cluster aws_iam_role.nodes
 aws_iam_role_policy_attachment.nodes aws_iam_openid_connect_provider.this
 aws_iam_role.addon aws_iam_role_policy_attachment.addon aws_eks_addon.cni aws_eks_addon.runtime
 aws_iam_role.eso_reader aws_iam_role_policy.eso_reader
+aws_iam_role.fluent_bit aws_iam_role_policy.fluent_bit
 """.split())
 PUBLIC_RESOURCES = frozenset("""
 aws_acm_certificate.public aws_route53_record.cert_validation aws_acm_certificate_validation.public
