@@ -43,7 +43,7 @@ terraform -chdir=infra/environments/network output -json subnet_cidrs \
 
 패치 도구는 **표준 입력 검증·JSON patch 생성만** 하며 클러스터 명령을 실행하지 않는다. 기존 ecrRegistry 파라미터를 읽거나 덮어쓰지 않는다. 이 절차는 최초 주입용이다. 반복 실행 시 같은 이름의 Helm 파라미터가 중복되므로 기존 `networkPolicy.alb.*` 파라미터를 확인하고 승인된 전체 목록으로 정리한 뒤 실행한다. root 앱 재등록/재생성 시 이 주입도 다시 해야 한다(실값은 비공개 운영 기록만). 값이 불확실하면 공개를 열지 않는다. 실제 선택된 ALB 서브넷만 허용하며 위 출력의 모든 public subnet을 무조건 신뢰하지 않는다.
 
-이후 Argo CD에서 prod 정책 앱 Diff→수동 Sync→health check·공개 요청 시험을 한다. metrics 활성화는 관측과 함께 root `networkPolicy.metrics.enabled/chatEnabled`와 앱 지표 설정을 맞추는 별도 변경이다.
+이후 Argo CD에서 prod 정책 앱 Diff→수동 Sync→health check·공개 요청 시험을 한다. metrics 활성화는 환경별로 `argocd/eks/apps/values.yaml`의 `environments[].metrics`가 정한다(지표 포트 정책과 auth·content 지표 포트를 함께 켠다. dev만 true). chat은 `networkPolicy.metrics.chatEnabled`.
 
 ## 기대 표와 정적 시험
 

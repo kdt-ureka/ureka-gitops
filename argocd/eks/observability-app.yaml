@@ -1,4 +1,4 @@
-# EKS 관측 설치(gitops#37 첫 단계): Prometheus·Grafana·kube-state-metrics. 앱 지표(auth·content)는 아직 끈다.
+# EKS 관측 설치(gitops#37): Prometheus·Grafana·kube-state-metrics. 앱 지표(auth·content)는 dev만 수집한다.
 # 차트는 EC2와 같은 charts/ureka-observability, 값은 environments/eks/observability/values.yaml.
 # root 앱에는 넣지 않는다. CN이 EKS에서 손으로 한 번 등록·Sync한다(argo-rollouts·external-secrets와 같은 방식).
 #   kubectl --context ureka-eks apply -f argocd/eks/observability-app.yaml
