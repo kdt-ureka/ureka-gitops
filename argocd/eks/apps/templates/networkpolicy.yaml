@@ -28,9 +28,9 @@ spec:
         {{- end }}
         {{- end }}
         - name: metrics.enabled
-          value: {{ $.Values.networkPolicy.metrics.enabled | quote }}
+          value: {{ .metrics | default false | quote }}
         - name: metrics.chatEnabled
-          value: {{ $.Values.networkPolicy.metrics.chatEnabled | quote }}
+          value: {{ and (.metrics | default false) $.Values.networkPolicy.metrics.chatEnabled | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ $env }}

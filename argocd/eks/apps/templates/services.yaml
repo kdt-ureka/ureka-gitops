@@ -26,7 +26,7 @@ spec:
             value: {{ $registry | quote }}
           {{- if or (eq . "auth") (eq . "content") }}
           - name: metrics.enabled
-            value: {{ $.Values.jvmMetricsEnabled | quote }}
+            value: {{ $e.metrics | default false | quote }}
           {{- end }}
     {{- end }}
   destination:

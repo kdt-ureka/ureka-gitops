@@ -1,4 +1,5 @@
-"""EKS 관측 설정(gitops#37 첫 단계) 오프라인 검사. helm과 PyYAML만 쓴다. 클러스터에 접근하지 않는다."""
+"""EKS 관측 설정(gitops#37) 오프라인 검사. helm과 PyYAML만 쓴다. 클러스터에 접근하지 않는다."""
+import importlib.util
 from pathlib import Path
 import subprocess
 import unittest
@@ -11,7 +12,12 @@ EC2_VALUES = 'environments/ec2/observability/values.yaml'
 APP = 'argocd/eks/observability-app.yaml'
 STORAGE_DIR = 'environments/eks/observability/storageclass'
 NAMESPACE = 'monitoring'
+APP_NAMESPACE = 'dev'
 RESTRICTED = {f'pod-security.kubernetes.io/{k}': 'restricted' for k in ('enforce', 'audit', 'warn')}
+
+_spec = importlib.util.spec_from_file_location('prepare_metrics_tokens', ROOT / 'scripts/eks/prepare_metrics_tokens.py')
+TOKEN_TOOL = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(TOKEN_TOOL)
 
 def load(path):
     return yaml.safe_load((ROOT / path).read_text())
@@ -57,21 +63,72 @@ class EksObservability(unittest.TestCase):
         for pvc in pvcs:
             self.assertEqual(pvc['spec']['storageClassName'], sc['metadata']['name'])
 
-    def test_app_metrics_off_touches_only_monitoring(self):
-        for d in self.docs:
-            self.assertIn(d['metadata'].get('namespace', NAMESPACE), (NAMESPACE,), d['metadata']['name'])
-        self.assertFalse(self.kind('Role') + self.kind('RoleBinding') + self.kind('Secret') + self.kind('Ingress'))
-        cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
-        jobs = {j['job_name'] for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']}
-        self.assertEqual(jobs, {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor'})
-        for binding in self.kind('ClusterRoleBinding'):
+    def test_app_metrics_on_touches_only_monitoring_and_dev(self):
+        # 앱 지표는 dev만. prod에는 아무것도 만들지 않는다.
+        outside = [d for d in self.docs if d['metadata'].get('namespace', NAMESPACE) != NAMESPACE]
+        self.assertEqual({d['metadata']['namespace'] for d in outside}, {APP_NAMESPACE})
+        self.assertEqual(sorted((d['kind'], d['metadata']['name']) for d in outside), [
+            ('NetworkPolicy', 'obs-auth-metrics'), ('NetworkPolicy', 'obs-content-metrics'),
+            ('Role', 'ureka-observability-discovery'), ('RoleBinding', 'ureka-observability-discovery')])
+        self.assertFalse(self.kind('Secret') + self.kind('Ingress'))  # 토큰 Secret은 Git·차트에 없다.
+        for policy in (d for d in outside if d['kind'] == 'NetworkPolicy'):
+            (rule,) = policy['spec']['ingress']
+            self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': 9091}])
+            self.assertEqual(rule['from'], [{
+                'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': NAMESPACE}},
+                'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'obs-prometheus'}}}])
+        for binding in self.kind('ClusterRoleBinding') + self.kind('RoleBinding'):
             for subject in binding['subjects']:
                 self.assertEqual(subject['namespace'], NAMESPACE)
+
+    def test_app_metrics_scrape_dev_auth_and_content_with_the_prepared_token_secret(self):
+        cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
+        jobs = {j['job_name']: j for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']}
+        self.assertEqual(set(jobs), {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor', 'ureka-auth', 'ureka-content'})
+        for name in ('auth', 'content'):
+            job = jobs[f'ureka-{name}']
+            self.assertEqual(job['kubernetes_sd_configs'][0]['namespaces'], {'names': [APP_NAMESPACE]})
+            self.assertEqual(job['http_headers']['X-Internal-Token']['files'], [f'/etc/metrics-tokens/{name}'])
+        # scripts/eks/prepare_metrics_tokens.py가 만드는 Secret 이름·키와 같아야 한다.
+        prometheus = next(d for d in self.docs if d['kind'] in ('Deployment', 'StatefulSet') and d['metadata']['name'] == 'obs-prometheus')
+        tokens = next(v for v in prometheus['spec']['template']['spec']['volumes'] if v['name'] == 'tokens')
+        self.assertEqual(tokens['secret']['secretName'], TOKEN_TOOL.COLLECTOR[1])
+        self.assertEqual([i['key'] for i in tokens['secret']['items']], list(TOKEN_TOOL.SERVICES))
+        self.assertEqual(TOKEN_TOOL.COLLECTOR[0], NAMESPACE)
+
+    def test_apps_turn_metrics_on_for_dev_only(self):
+        out = subprocess.check_output(['helm', 'template', 'apps', 'argocd/eks/apps', '--set',
+                                       'ecrRegistry=000000000000.dkr.ecr.ap-northeast-2.amazonaws.com'], cwd=ROOT, text=True)
+        apps = {d['metadata']['name']: d for d in yaml.safe_load_all(out) if d and d['kind'] == 'Application'}
+        def param(app, name):
+            sources = app['spec'].get('sources') or [app['spec']['source']]
+            return [p['value'] for s in sources for p in s.get('helm', {}).get('parameters', []) if p['name'] == name]
+        for env, expected in (('dev', 'true'), ('prod', 'false')):
+            for service in TOKEN_TOOL.SERVICES:
+                self.assertEqual(param(apps[f'ureka-{service}-eks-{env}'], 'metrics.enabled'), [expected])
+            policy = apps[f'ureka-eks-networkpolicy-{env}']
+            self.assertEqual(param(policy, 'metrics.enabled'), [expected])
+            self.assertEqual(param(policy, 'metrics.chatEnabled'), ['false'])
+        for name, app in apps.items():  # auth·content 말고는 지표 스위치를 받지 않는다.
+            if 'networkpolicy' not in name and not any(f'ureka-{s}-eks-' in name for s in TOKEN_TOOL.SERVICES):
+                self.assertEqual(param(app, 'metrics.enabled'), [], name)
+
+    def test_backend_reads_the_prepared_token_secret(self):
+        for service in TOKEN_TOOL.SERVICES:
+            out = subprocess.check_output(['helm', 'template', service, 'charts/ureka-backend',
+                                           '-f', f'environments/base/ureka-{service}.yaml', '-f', f'environments/eks/dev/ureka-{service}.yaml',
+                                           '--set', 'image.registry=000000000000.dkr.ecr.ap-northeast-2.amazonaws.com',
+                                           '--set', 'metrics.enabled=true'], cwd=ROOT, text=True)
+            refs = [e['valueFrom']['secretKeyRef'] for d in yaml.safe_load_all(out) if d and d['kind'] in ('Deployment', 'Rollout')
+                    for c in d['spec']['template']['spec']['containers'] for e in c.get('env', []) if e['name'] == TOKEN_TOOL.APP_KEY]
+            self.assertEqual(refs, [{'name': f'ureka-{service}-metrics', 'key': TOKEN_TOOL.APP_KEY}])
+            self.assertIn((TOKEN_TOOL.APP_NS, f'ureka-{service}-metrics'), TOKEN_TOOL.TARGETS)
 
     def test_images_and_resources_match_ec2(self):
         # 같은 승인 이미지·자원 예산(250m·1024Mi)을 쓴다. 한쪽만 올리면 여기서 걸린다.
         self.assertEqual(load(VALUES)['components'], load(EC2_VALUES)['components'])
-        self.assertFalse(load(VALUES)['appMetrics']['enabled'])
+        self.assertTrue(load(VALUES)['appMetrics']['enabled'])
+        self.assertFalse(load(VALUES)['appMetrics']['chatEnabled'])
 
 if __name__ == '__main__':
     unittest.main()
