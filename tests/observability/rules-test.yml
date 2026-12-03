@@ -66,11 +66,13 @@ tests:
       # POD(pause) 컨테이너 사용량은 필터로 빠져야 한다.
       - series: 'container_cpu_usage_seconds_total{namespace="dev",pod="chat-test",container="POD",image="pause"}'
         values: '0+60x20'
+    # 시계열이 0에서 시작하므로 rate[5m]는 창이 찰 때까지 낮다(4m 72%, 5m 90%).
+    # 80% 초과는 5m부터, for 10m이 지나 15m에 울린다.
     alert_rule_test:
-      - eval_time: 9m
+      - eval_time: 14m
         alertname: PodCpuNearLimit
         exp_alerts: []
-      - eval_time: 12m
+      - eval_time: 16m
         alertname: PodCpuNearLimit
         exp_alerts:
           - exp_labels: {namespace: dev, pod: auth-test, severity: warning}
