@@ -19,3 +19,7 @@ output "eso_reader_role_names" {
   description = "#63 ESO reader IRSA role names per environment (ARN = account ID + this name; keep the ARN out of Git)."
   value       = { for env, role in aws_iam_role.eso_reader : env => role.name }
 }
+output "fluent_bit_role_name" {
+  description = "gitops#46 Fluent Bit IRSA role name (logging:fluent-bit). ARN = account ID + this name; keep the ARN out of Git."
+  value       = aws_iam_role.fluent_bit.name
+}

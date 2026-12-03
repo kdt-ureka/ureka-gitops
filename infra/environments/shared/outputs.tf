@@ -26,3 +26,8 @@ output "ses_smtp_endpoint" {
   description = "auth MAIL_HOST 값."
   value       = var.ses_enabled ? "email-smtp.${var.aws_region}.amazonaws.com" : null
 }
+
+output "app_log_group_name" {
+  description = "gitops#46 앱 로그 그룹 이름. EKS 스택 Fluent Bit 역할이 이 이름에만 쓴다."
+  value       = aws_cloudwatch_log_group.app.name
+}

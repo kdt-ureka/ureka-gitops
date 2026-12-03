@@ -374,3 +374,12 @@ run "ses_enabled_domain_dkim_and_scoped_sender" {
     error_message = "SMTP 사용자는 정해진 발신 주소로만 보낼 수 있어야 합니다."
   }
 }
+
+run "app_log_group_seven_days" {
+  command = plan
+
+  assert {
+    condition     = aws_cloudwatch_log_group.app.name == "/ureka/eks/app" && aws_cloudwatch_log_group.app.retention_in_days == 7
+    error_message = "앱 로그 그룹은 /ureka/eks/app, 보관 7일이어야 합니다(docs#58)."
+  }
+}
