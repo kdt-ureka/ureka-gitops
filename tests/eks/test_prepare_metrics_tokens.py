@@ -1,4 +1,4 @@
-"""EKS 지표 수집 토큰 Secret 도구(#37): 가짜 kubectl로만 시험한다. 클러스터·AWS 접근 없음."""
+"""EKS 지표 수집 토큰 Secret 도구(#37): 가짜 kubectl·aws로만 시험한다. 클러스터·AWS 접근 없음."""
 import base64
 import json
 import os
@@ -45,15 +45,27 @@ FAKE = textwrap.dedent('''\
         path(namespace, name).unlink(missing_ok=True)
 ''')
 
+# 가짜 aws. 받은 인자를 aws.log에 남기고 정해 둔 접속 주소를 돌려준다.
+FAKE_AWS = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import os, pathlib, sys
+    with (pathlib.Path(os.environ["FAKE_HOME"]) / "aws.log").open("a") as log:
+        log.write(" ".join(sys.argv[1:]) + "\\n")
+    if os.environ.get("FAKE_AWS_FAIL"):
+        sys.exit("An error occurred (ExpiredToken)")
+    print(os.environ.get("FAKE_AWS_ENDPOINT", "https://EXAMPLE.gr7.ap-northeast-2.eks.amazonaws.com"))
+''')
+
 
 class PrepareMetricsTokensTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
-        fake = self.home / "kubectl"
-        fake.write_text(FAKE)
-        fake.chmod(0o755)
+        for name, source in (("kubectl", FAKE), ("aws", FAKE_AWS)):
+            fake = self.home / name
+            fake.write_text(source)
+            fake.chmod(0o755)
 
     def run_tool(self, *args, **env):
         result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
@@ -97,6 +109,28 @@ class PrepareMetricsTokensTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertFalse(self.changed_anything())
         self.assertEqual(self.stored(), {})
+
+    def test_other_eks_cluster_under_same_context_name_stops(self):
+        # 별명도 ureka-eks, 주소 끝도 .eks.amazonaws.com 이지만 다른 클러스터다.
+        code, output = self.run_tool("create", FAKE_SERVER="https://OTHER.gr7.ap-northeast-2.eks.amazonaws.com")
+        self.assertNotEqual(code, 0)
+        self.assertIn("주소", output)
+        self.assertFalse(self.changed_anything())
+        self.assertEqual(self.stored(), {})
+
+    def test_endpoint_lookup_failure_stops(self):
+        for env in ({"FAKE_AWS_FAIL": "1"}, {"FAKE_AWS_ENDPOINT": "None"}):
+            code, output = self.run_tool("create", **env)
+            self.assertNotEqual(code, 0)
+            self.assertIn("읽지 못했습니다", output)
+            self.assertFalse(self.changed_anything())
+            self.assertEqual(self.stored(), {})
+
+    def test_aws_is_only_asked_to_describe_the_cluster(self):
+        self.run_tool("create", UREKA_OPS_PROFILE="ops")
+        self.assertEqual((self.home / "aws.log").read_text().strip(),
+                         "eks describe-cluster --name ureka-eks --region ap-northeast-2 "
+                         "--query cluster.endpoint --output text --profile ops")
 
     def test_missing_namespace_stops_before_creating(self):
         code, output = self.run_tool("create", FAKE_MISSING_NS="monitoring")

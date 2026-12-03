@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""EKS 앱 지표 수집 토큰 Secret 3개를 클러스터 안에 만든다 (gitops#37, 방법 B). AWS는 건드리지 않는다.
+"""EKS 앱 지표 수집 토큰 Secret 3개를 클러스터 안에 만든다 (gitops#37, 방법 B). AWS는 읽기만 한다(대상 주소 확인).
 
   dev/ureka-auth-metrics            키 METRICS_SCRAPE_TOKEN   auth Pod가 읽는다
   dev/ureka-content-metrics         키 METRICS_SCRAPE_TOKEN   content Pod가 읽는다
@@ -10,17 +10,20 @@
   create --recreate  셋을 지우고 새 값으로 다시 만든다. 앱 Pod를 다시 띄워야 새 값을 읽는다.
   delete             셋을 지운다 (되돌리기).
 
+시작할 때 kubeconfig의 서버 주소를 AWS가 알려 주는 ureka-eks 주소와 통째로 비교한다. 다르거나 못 읽으면 멈춘다.
 토큰 값은 실행할 때 만들어 kubectl 표준 입력으로만 넘긴다. 화면·인자·환경 변수·파일에 남기지 않는다.
 사용법과 이름의 근거: scripts/eks/README.md "앱 지표 수집 토큰".
 """
 import argparse
 import base64
 import json
+import os
 import secrets
 import subprocess
 import sys
 
 CONTEXT = "ureka-eks"
+REGION = "ap-northeast-2"
 SERVICES = ("auth", "content")
 APP_NS, APP_KEY = "dev", "METRICS_SCRAPE_TOKEN"
 COLLECTOR = ("monitoring", "ureka-metrics-tokens")
@@ -40,13 +43,30 @@ def cluster(*args, stdin=None):
     return kubectl("--context", CONTEXT, *args, stdin=stdin)
 
 
+def approved_endpoint():
+    """AWS가 알려 주는 ureka-eks의 진짜 접속 주소. 읽기 전용 조회다. 못 읽으면 빈 문자열."""
+    command = ["aws", "eks", "describe-cluster", "--name", CONTEXT, "--region", REGION,
+               "--query", "cluster.endpoint", "--output", "text"]
+    if os.environ.get("UREKA_OPS_PROFILE"):
+        command += ["--profile", os.environ["UREKA_OPS_PROFILE"]]
+    try:
+        result = subprocess.run(command, text=True, capture_output=True, env=dict(os.environ, AWS_PAGER=""))
+    except OSError:
+        return ""
+    endpoint = result.stdout.strip()
+    return endpoint if result.returncode == 0 and endpoint.startswith("https://") else ""
+
+
 def check_target():
     current = kubectl("config", "current-context").stdout.strip()
     if current != CONTEXT:
         stop(f"현재 context가 {CONTEXT}가 아닙니다 (지금: {current or '없음'}). 아무것도 바꾸지 않았습니다.")
-    server = kubectl("config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}").stdout
-    if not server.strip().endswith(".eks.amazonaws.com"):
-        stop(f"{CONTEXT} context가 EKS 주소를 가리키지 않습니다. 아무것도 바꾸지 않았습니다.")
+    server = kubectl("config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}").stdout.strip()
+    endpoint = approved_endpoint()
+    if not endpoint:
+        stop(f"AWS에서 {CONTEXT}의 접속 주소를 읽지 못했습니다(로그인·권한·클러스터 없음). 아무것도 바꾸지 않았습니다.")
+    if server != endpoint:  # 이름·주소 끝이 아니라 주소 전체를 비교한다
+        stop(f"{CONTEXT} context의 서버 주소가 AWS의 {CONTEXT} 접속 주소와 다릅니다. 아무것도 바꾸지 않았습니다.")
     for namespace in (APP_NS, COLLECTOR[0]):
         if cluster("get", "namespace", namespace, "-o", "name").returncode:
             stop(f"네임스페이스 {namespace}를 찾지 못했습니다(없거나 조회 실패). 아무것도 바꾸지 않았습니다.")
