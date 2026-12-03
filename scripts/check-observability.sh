@@ -27,8 +27,8 @@ for name,content in cm.items():
  (root/name).write_text(content)
 (root/'token').write_text('offline-placeholder')
 # 대시보드의 모든 쿼리도 PromQL 문법 검사. Grafana 변수는 정규식으로 대체.
-d=json.loads(pathlib.Path('charts/ureka-observability/files/overview.json').read_text())
-rules=[{'record':f'query_check_{i}','expr':t['expr'].replace('$namespace','.*').replace('$pod','.*')} for i,t in enumerate(t for p in d['panels'] for t in p['targets'])]
+targets=[t for f in ('overview.json','service-health.json') for p in json.loads(pathlib.Path('charts/ureka-observability/files',f).read_text())['panels'] for t in p['targets']]
+rules=[{'record':f'query_check_{i}','expr':t['expr'].replace('$namespace','.*').replace('$pod','.*')} for i,t in enumerate(targets)]
 (root/'queries.yml').write_text(yaml.safe_dump({'groups':[{'name':'queries','rules':rules}]}))
 PY
 "$promtool" check config --syntax-only "$work/prometheus.yml"

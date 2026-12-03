@@ -13,6 +13,25 @@
     "ureka",
     "ec2"
   ],
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "환경",
+        "type": "custom",
+        "query": "dev,prod",
+        "options": [
+          {"text": "All", "value": "$__all", "selected": true},
+          {"text": "dev", "value": "dev", "selected": false},
+          {"text": "prod", "value": "prod", "selected": false}
+        ],
+        "multi": true,
+        "includeAll": true,
+        "allValue": "dev|prod",
+        "current": {"text": "All", "value": "$__all"}
+      }
+    ]
+  },
   "panels": [
     {
       "id": 1,
@@ -81,7 +100,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(kube_pod_status_phase{namespace=\"dev\",phase!~\"Running|Succeeded\"} unless on(namespace, pod) kube_pod_owner{owner_kind=\"Job\"})",
+          "expr": "sum(kube_pod_status_phase{namespace=~\"$namespace\",phase!~\"Running|Succeeded\"} unless on(namespace, pod) kube_pod_owner{owner_kind=\"Job\"})",
           "instant": true,
           "range": false
         }
@@ -142,7 +161,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(kube_pod_status_ready{namespace=\"dev\",condition=\"false\"} unless on(namespace, pod) kube_pod_owner{owner_kind=\"Job\"})",
+          "expr": "sum(kube_pod_status_ready{namespace=~\"$namespace\",condition=\"false\"} unless on(namespace, pod) kube_pod_owner{owner_kind=\"Job\"})",
           "instant": true,
           "range": false
         }
@@ -203,10 +222,10 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by(pod) (increase(kube_pod_container_status_restarts_total{namespace=\"dev\"}[15m]))",
+          "expr": "sum by(namespace,pod) (increase(kube_pod_container_status_restarts_total{namespace=~\"$namespace\"}[15m]))",
           "instant": false,
           "range": true,
-          "legendFormat": "{{pod}}"
+          "legendFormat": "{{namespace}} / {{pod}}"
         }
       ],
       "fieldConfig": {
@@ -252,10 +271,10 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by(pod) (rate(container_cpu_usage_seconds_total{namespace=\"dev\",container!=\"\",container!=\"POD\"}[5m]))",
+          "expr": "sum by(namespace,pod) (rate(container_cpu_usage_seconds_total{namespace=~\"$namespace\",container!=\"\",container!=\"POD\"}[5m]))",
           "instant": false,
           "range": true,
-          "legendFormat": "{{pod}}"
+          "legendFormat": "{{namespace}} / {{pod}}"
         }
       ],
       "fieldConfig": {
@@ -301,10 +320,10 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by(pod) (container_memory_working_set_bytes{namespace=\"dev\",container!=\"\",container!=\"POD\"})",
+          "expr": "sum by(namespace,pod) (container_memory_working_set_bytes{namespace=~\"$namespace\",container!=\"\",container!=\"POD\"})",
           "instant": false,
           "range": true,
-          "legendFormat": "{{pod}}"
+          "legendFormat": "{{namespace}} / {{pod}}"
         }
       ],
       "fieldConfig": {
@@ -351,10 +370,10 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by(pod) (container_memory_working_set_bytes{namespace=\"dev\",container!=\"\",container!=\"POD\"}) / sum by(pod) (kube_pod_container_resource_limits{namespace=\"dev\",resource=\"memory\"})",
+          "expr": "sum by(namespace,pod) (container_memory_working_set_bytes{namespace=~\"$namespace\",container!=\"\",container!=\"POD\"}) / sum by(namespace,pod) (kube_pod_container_resource_limits{namespace=~\"$namespace\",resource=\"memory\"})",
           "instant": false,
           "range": true,
-          "legendFormat": "{{pod}}"
+          "legendFormat": "{{namespace}} / {{pod}}"
         }
       ],
       "fieldConfig": {
