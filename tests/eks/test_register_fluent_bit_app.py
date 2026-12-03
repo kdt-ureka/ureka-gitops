@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -35,6 +36,35 @@ def setting(name):
 
 def exclude_pattern():
     return re.compile(setting("Exclude").split(None, 1)[1])
+
+
+def lua_script():
+    """Application 파일 안의 mask_client_ip.lua 본문."""
+    body = TEXT.split("          mask_client_ip.lua: |\n", 1)[1].split("        config:\n", 1)[0]
+    return "\n".join(l[12:] for l in body.splitlines())
+
+
+def lua_runner():
+    """줄 하나를 넣으면 바뀐 줄(안 바뀌면 None)을 돌려주는 함수. 실행기가 없으면 None."""
+    try:
+        import lupa
+        runtime = lupa.LuaRuntime()
+        runtime.execute(lua_script())
+        table = runtime.eval("function(line) local c, _, r = mask_client_ip('t', 0, {log=line}); "
+                             "if c == 0 then return nil end return r.log end")
+        return table
+    except ImportError:
+        pass
+    binary = next((b for b in ("luajit", "lua", "lua5.1", "lua5.4") if shutil.which(b)), None)
+    if not binary:
+        return None
+
+    def run(line):
+        code = lua_script() + ("\nlocal c, _, r = mask_client_ip('t', 0, {log=io.read('*l')})\n"
+                               "if c ~= 0 then io.write(r.log) end\n")
+        out = subprocess.run([binary, "-e", code], input=line + "\n", capture_output=True, text=True, check=True)
+        return out.stdout or None
+    return run
 
 
 class RegisterTests(unittest.TestCase):
@@ -142,6 +172,51 @@ class ValuesTests(unittest.TestCase):
                      '{"level":"INFO","service":"ureka-auth","message":"요청 처리","path":"/api/auth/v1/login","status":401}'):
             self.assertIsNone(drop.search(line), line)
 
+    def test_only_successful_access_log_lines_are_dropped(self):
+        # 본문에 헬스 체크 경로가 들어 있을 뿐인 줄, 실패한 헬스 체크 줄은 남아야 한다.
+        drop = exclude_pattern()
+        for line in ('에러: GET /healthz 처리 중 실패',
+                     'ERROR:    Exception in ASGI application while handling GET /healthz HTTP/1.1',
+                     '{"level":"ERROR","service":"ureka-content","message":"GET /readyz 처리 중 실패","status":500}',
+                     'INFO:     10.0.1.5:43210 - "GET /readyz HTTP/1.1" 503 Service Unavailable',
+                     '10.0.1.5 - - [02/Dec/2026:05:00:00 +0000] "GET /healthz HTTP/1.1" 500 0 "-" "kube-probe/1.33"',
+                     '2026/12/02 05:00:00 [error] 7#7: *1 open() failed, request: "GET /healthz HTTP/1.1", host: "x"',
+                     'INFO:     10.0.1.5:43210 - "POST /healthz HTTP/1.1" 405 Method Not Allowed',
+                     'INFO:     10.0.1.5:43210 - "GET /api/chat/v1/search?next=GET /healthz HTTP/1.1" 200 OK'):
+            self.assertIsNone(drop.search(line), line)
+        for line in ('INFO:     10.0.1.5:43210 - "HEAD /healthz HTTP/1.1" 200 OK',
+                     'INFO:     10.0.1.5:43210 - "GET /metrics?x=1 HTTP/1.1" 200 OK'):
+            self.assertIsNotNone(drop.search(line), line)
+
+    def test_image_is_pinned_by_digest(self):
+        self.assertIn('        image:\n          repository: cr.fluentbit.io/fluent/fluent-bit\n'
+                      '          tag: "5.1.3"\n          digest: sha256:', TEXT)
+        self.assertEqual(len(re.findall(r"^ +digest: sha256:[0-9a-f]{64}$", TEXT, re.M)), 1)
+
+    def test_client_ip_filter_runs_after_drop_and_before_kubernetes(self):
+        self.assertEqual(setting("script"), "/fluent-bit/scripts/mask_client_ip.lua")
+        self.assertEqual(setting("call"), "mask_client_ip")
+        self.assertIn("        luaScripts:\n          mask_client_ip.lua: |\n", TEXT)
+        order = [TEXT.index("Name grep"), TEXT.index("Name lua"), TEXT.index("Name kubernetes")]
+        self.assertEqual(order, sorted(order))
+
+    @unittest.skipUnless(lua_runner(), "lua 실행기가 없어 건너뜀(lua, luajit 또는 파이썬 lupa)")
+    def test_client_ip_is_masked_and_path_and_status_stay(self):
+        cases = {
+            'INFO:     10.0.1.5:43210 - "POST /api/chat/v1/conversations HTTP/1.1" 200 OK':
+                'INFO:     x.x.x.x - "POST /api/chat/v1/conversations HTTP/1.1" 200 OK',
+            'INFO:     203.0.113.77:5 - "GET /api/recommend/v1/home?size=10 HTTP/1.1" 500 Internal Server Error':
+                'INFO:     x.x.x.x - "GET /api/recommend/v1/home?size=10 HTTP/1.1" 500 Internal Server Error',
+            'INFO:     2001:db8::1:43210 - "GET /api/chat/v1/x HTTP/1.1" 404 Not Found':
+                'INFO:     x.x.x.x - "GET /api/chat/v1/x HTTP/1.1" 404 Not Found',
+            # 접근 로그 모양이 아니면 그대로
+            'INFO:     Application startup complete.': None,
+            'ERROR:    upstream 10.0.1.5:8080 - "connection refused"': None,
+            '{"level":"INFO","service":"ureka-auth","message":"요청 처리","status":401}': None,
+        }
+        for line, expected in cases.items():
+            self.assertEqual(lua_runner()(line), expected, line)
+
     def test_json_fields_merged_without_labels(self):
         self.assertEqual(setting("Merge_Log"), "On")
         self.assertEqual(setting("Keep_Log"), "Off")
@@ -150,8 +225,14 @@ class ValuesTests(unittest.TestCase):
 
     def test_container_cannot_write_or_escalate(self):
         for line in ("readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false", "drop: [ALL]",
-                     "- name: varlog\n            mountPath: /var/log\n            readOnly: true\n"):
+                     "- name: varlogcontainers\n            mountPath: /var/log/containers\n            readOnly: true\n",
+                     "- name: varlogpods\n            mountPath: /var/log/pods\n            readOnly: true\n"):
             self.assertIn(line, TEXT)
+
+    def test_only_container_log_folders_of_the_node_are_open(self):
+        paths = re.findall(r"^ +path: (\S+)$", TEXT, re.M)
+        self.assertEqual(paths, ["/var/log/containers", "/var/log/pods", "/var/fluent-bit/state"])
+        self.assertNotIn("mountPath: /var/log\n", TEXT)
 
 
 if __name__ == "__main__":
