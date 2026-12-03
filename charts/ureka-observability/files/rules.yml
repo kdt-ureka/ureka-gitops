@@ -16,12 +16,18 @@ groups:
           summary: '최근 15분 컨테이너 재시작 발생'
           runbook_url: 'https://github.com/kdt-ureka/ureka-docs/blob/1f212322e6f76aecfe9f3cb2078b249e66e882fd/guides/initial-alert-playbooks.md#pod-crash'
       - alert: PodMemoryNearLimit
-        expr: sum by(namespace,pod) (container_memory_working_set_bytes{container!="",container!="POD",image!=""}) / sum by(namespace,pod) (kube_pod_container_resource_limits{resource="memory",unit="byte"}) > 0.85
+        expr: sum by(namespace,pod) (container_memory_working_set_bytes{container!="",container!="POD",image!=""}) / sum by(namespace,pod) (kube_pod_container_resource_limits{resource="memory",unit="byte"}) > 0.8
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: 'Pod working set이 설정된 메모리 한도의 85% 초과'
+          summary: 'Pod working set이 설정된 메모리 한도의 80% 초과'
           runbook_url: 'https://github.com/kdt-ureka/ureka-docs/blob/1f212322e6f76aecfe9f3cb2078b249e66e882fd/guides/initial-alert-playbooks.md#pod-memory-near-limit'
+      - alert: PodCpuNearLimit
+        expr: sum by(namespace,pod) (rate(container_cpu_usage_seconds_total{container!="",container!="POD",image!=""}[5m])) / sum by(namespace,pod) (kube_pod_container_resource_limits{resource="cpu",unit="core"}) > 0.8
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Pod CPU 사용량이 설정된 CPU 한도의 80%를 10분간 초과'
       - alert: PodNotReady
         expr: kube_pod_status_ready{condition="false"} == 1 unless on(namespace, pod) kube_pod_owner{owner_kind="Job"}
         for: 5m

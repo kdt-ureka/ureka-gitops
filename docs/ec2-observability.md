@@ -82,7 +82,7 @@ PC 연결은 준혁님이 관리하는 SSM 경로로 한다. `--address 0.0.0.0`
 
 - working set은 RSS/heap/전체 네이티브와 다르다. nonheap은 힙 바깥 전체가 아니다. max=-1은 제외한다. 수집 중단을 0으로 채우지 않는다.
 - chat DB 누계는 replica 간 합산하지 않는다(대시보드 max). HTTP 시간은 응답 시작까지이며 SSE 최종 완료 p95가 아니다. AI 누계는 provider 청구액이 아니다.
-- 초기 3개 알림 규칙은 Prometheus에서 평가만 한다. 아직 수신 채널/Alertmanager/ops 자동 등록이 없다. 임계값과 점검 처리·누락 대상 감지는 설치 후 공동 조정한다.
+- 초기 알림 규칙 8개(메모리·CPU limit 80% 경고 포함)는 Prometheus에서 평가만 한다. 아직 수신 채널/Alertmanager/ops 자동 등록이 없다. 임계값과 점검 처리·누락 대상 감지는 설치 후 공동 조정한다.
 - local-path PVC는 EC2 stop/start 때 유지되지만 노드/디스크 재생성 복구를 보장하지 않는다. PVC 삭제·자동 prune으로 종료하지 않는다. 로그/백업·SLO 보고서는 후속 작업이다.
 
 ## 오프라인 검증

@@ -23,6 +23,16 @@ tests:
         values: '900x15'
       - series: 'kube_pod_container_resource_limits{namespace="dev",pod="auth-test",resource="memory",unit="byte"}'
         values: '1000x15'
+      # 82%: 기준을 80%로 내린 뒤에만 울려야 한다(85%였다면 조용함).
+      - series: 'container_memory_working_set_bytes{namespace="dev",pod="chat-test",container="app",image="test"}'
+        values: '820x15'
+      - series: 'kube_pod_container_resource_limits{namespace="dev",pod="chat-test",resource="memory",unit="byte"}'
+        values: '1000x15'
+      # 78%: 기준 아래라 울리지 않아야 한다.
+      - series: 'container_memory_working_set_bytes{namespace="dev",pod="content-test",container="app",image="test"}'
+        values: '780x15'
+      - series: 'kube_pod_container_resource_limits{namespace="dev",pod="content-test",resource="memory",unit="byte"}'
+        values: '1000x15'
     alert_rule_test:
       - eval_time: 9m
         alertname: PodMemoryNearLimit
@@ -32,8 +42,40 @@ tests:
         exp_alerts:
           - exp_labels: {namespace: dev, pod: auth-test, severity: warning}
             exp_annotations:
-              summary: 'Pod working set이 설정된 메모리 한도의 85% 초과'
+              summary: 'Pod working set이 설정된 메모리 한도의 80% 초과'
               runbook_url: 'https://github.com/kdt-ureka/ureka-docs/blob/1f212322e6f76aecfe9f3cb2078b249e66e882fd/guides/initial-alert-playbooks.md#pod-memory-near-limit'
+          - exp_labels: {namespace: dev, pod: chat-test, severity: warning}
+            exp_annotations:
+              summary: 'Pod working set이 설정된 메모리 한도의 80% 초과'
+              runbook_url: 'https://github.com/kdt-ureka/ureka-docs/blob/1f212322e6f76aecfe9f3cb2078b249e66e882fd/guides/initial-alert-playbooks.md#pod-memory-near-limit'
+  - interval: 1m
+    input_series:
+      # auth-test: 1분에 54 CPU초 = 0.9코어, limit 1코어 → 90%
+      - series: 'container_cpu_usage_seconds_total{namespace="dev",pod="auth-test",container="app",image="test"}'
+        values: '0+54x20'
+      - series: 'kube_pod_container_resource_limits{namespace="dev",pod="auth-test",resource="cpu",unit="core"}'
+        values: '1x20'
+      # chat-test: 0.3코어 / limit 0.5코어 = 60% → 울리지 않음
+      - series: 'container_cpu_usage_seconds_total{namespace="dev",pod="chat-test",container="app",image="test"}'
+        values: '0+18x20'
+      - series: 'kube_pod_container_resource_limits{namespace="dev",pod="chat-test",resource="cpu",unit="core"}'
+        values: '0.5x20'
+      # nolimit-test: CPU limit 없음 → 분모가 없어 결과에서 빠짐
+      - series: 'container_cpu_usage_seconds_total{namespace="dev",pod="nolimit-test",container="app",image="test"}'
+        values: '0+60x20'
+      # POD(pause) 컨테이너 사용량은 필터로 빠져야 한다.
+      - series: 'container_cpu_usage_seconds_total{namespace="dev",pod="chat-test",container="POD",image="pause"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PodCpuNearLimit
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PodCpuNearLimit
+        exp_alerts:
+          - exp_labels: {namespace: dev, pod: auth-test, severity: warning}
+            exp_annotations:
+              summary: 'Pod CPU 사용량이 설정된 CPU 한도의 80%를 10분간 초과'
   - interval: 1m
     input_series:
       - series: 'kube_pod_status_ready{namespace="dev",pod="auth-test",condition="false"}'
