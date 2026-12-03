@@ -35,7 +35,7 @@ spec:
 {{- /* Same-namespace service calls. No Traefik on EKS; dev uses port-forward. */}}
 {{- $rules := list
   (dict "target" "ureka-auth" "port" 8080 "sources" (list "ureka-frontend"))
-  (dict "target" "ureka-chat" "port" 8080 "sources" (list "ureka-frontend" "ureka-auth"))
+  (dict "target" "ureka-chat" "port" 8080 "sources" (list "ureka-frontend" "ureka-auth" "ureka-content"))
   (dict "target" "ureka-content" "port" 8080 "sources" (list "ureka-frontend" "ureka-auth" "ureka-chat" "ureka-chat-worker" "ureka-recommend"))
   (dict "target" "ureka-ops" "port" 8080 "sources" (list "ureka-frontend"))
   (dict "target" "ureka-recommend" "port" 8000 "sources" (list "ureka-chat" "ureka-chat-worker"))
