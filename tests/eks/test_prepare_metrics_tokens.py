@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import pty
 import subprocess
 import sys
 import tempfile
@@ -67,9 +68,19 @@ class PrepareMetricsTokensTests(unittest.TestCase):
             fake.write_text(source)
             fake.chmod(0o755)
 
-    def run_tool(self, *args, **env):
-        result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
-                                env={"PATH": f"{self.home}:{os.environ['PATH']}", "FAKE_HOME": str(self.home), **env})
+    def run_tool(self, *args, typed=None, **env):
+        """typed를 주면 가짜 터미널에서 그 글자를 치고 Enter를 누른 것처럼 돌린다. 안 주면 터미널이 아니다."""
+        stdin, master = subprocess.DEVNULL, None
+        if typed is not None:
+            master, stdin = pty.openpty()
+            os.write(master, (typed + "\n").encode())
+        try:
+            result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, stdin=stdin,
+                                    env={"PATH": f"{self.home}:{os.environ['PATH']}", "FAKE_HOME": str(self.home), **env})
+        finally:
+            if master is not None:
+                os.close(master)
+                os.close(stdin)
         return result.returncode, result.stdout + result.stderr
 
     def stored(self):
@@ -161,7 +172,7 @@ class PrepareMetricsTokensTests(unittest.TestCase):
     def test_recreate_replaces_all_three(self):
         self.run_tool("create")
         before = self.stored()
-        code, output = self.run_tool("create", "--recreate")
+        code, output = self.run_tool("create", "--recreate", typed="ureka-eks")
         self.assertEqual(code, 0, output)
         after = self.stored()
         self.assertEqual(sorted(after), NAMES)
@@ -195,9 +206,29 @@ class PrepareMetricsTokensTests(unittest.TestCase):
     def test_delete_removes_all_three_and_is_repeatable(self):
         self.run_tool("create")
         for _ in range(2):
-            code, output = self.run_tool("delete")
+            code, output = self.run_tool("delete", typed="ureka-eks")
             self.assertEqual(code, 0, output)
             self.assertEqual(self.stored(), {})
+
+    def test_delete_and_recreate_stop_without_the_exact_cluster_name(self):
+        self.run_tool("create")
+        before = self.stored()
+        (self.home / "calls.log").unlink()
+        for action in (("delete",), ("create", "--recreate")):
+            # None: 터미널이 아님, "": Enter만, 나머지: 다른 글자
+            for typed in (None, "", "y", "ureka", "Ureka-EKS", "ureka-eks "):
+                code, output = self.run_tool(*action, typed=typed)
+                self.assertNotEqual(code, 0, (action, typed))
+                self.assertIn("아무것도 지우지 않았습니다", output)
+                for name in NAMES:  # 무엇을 지우는지 먼저 보여 준다
+                    self.assertIn(name, output)
+        self.assertEqual(self.stored(), before)
+        self.assertFalse(self.changed_anything())
+
+    def test_recreate_with_nothing_to_delete_does_not_ask(self):
+        code, output = self.run_tool("create", "--recreate")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sorted(self.stored()), NAMES)
 
     def test_recreate_flag_only_with_create(self):
         code, _ = self.run_tool("delete", "--recreate")

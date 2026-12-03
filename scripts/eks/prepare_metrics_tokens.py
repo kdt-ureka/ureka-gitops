@@ -9,6 +9,8 @@
   create             셋 다 없을 때만 만든다. 하나라도 있으면 아무것도 바꾸지 않고 멈춘다.
   create --recreate  셋을 지우고 새 값으로 다시 만든다. 앱 Pod를 다시 띄워야 새 값을 읽는다.
   delete             셋을 지운다 (되돌리기).
+  지우는 두 경우(create --recreate, delete)는 지울 이름을 보여 주고, 터미널에서 클러스터 이름 ureka-eks를
+  정확히 입력해야 진행한다. 빈 입력·다른 글자·터미널이 아니면 멈춘다.
 
 시작할 때 kubeconfig의 서버 주소를 AWS가 알려 주는 ureka-eks 주소와 통째로 비교한다. 다르거나 못 읽으면 멈춘다.
 토큰 값은 실행할 때 만들어 kubectl 표준 입력으로만 넘긴다. 화면·인자·환경 변수·파일에 남기지 않는다.
@@ -110,6 +112,21 @@ def create_secret(namespace, name, values):
     return "(오류 문구에 값이 섞여 있어 숨김)" if any(v in error for v in hidden) else error
 
 
+def confirm_delete(names):
+    """지울 것을 보여 주고, 클러스터 이름을 정확히 쳐야만 돌아온다. 우회 옵션은 없다."""
+    print("  지울 Secret:")
+    for name in names:
+        print(f"    {name}")
+    if not sys.stdin.isatty():
+        stop("지우기는 터미널에서 직접 확인해야 합니다(입력을 받을 수 없음). 아무것도 지우지 않았습니다.")
+    try:
+        typed = input(f"  지우려면 클러스터 이름 {CONTEXT} 를 입력하세요: ")
+    except EOFError:
+        typed = ""
+    if typed != CONTEXT:
+        stop("입력이 클러스터 이름과 다릅니다. 아무것도 지우지 않았습니다.")
+
+
 def delete_all():
     for namespace, name in TARGETS:
         if cluster("-n", namespace, "delete", "secret", name, "--ignore-not-found").returncode:
@@ -123,6 +140,7 @@ def create(recreate):
         stop("이미 있습니다: " + ", ".join(existing) + ". 덮어쓰지 않았습니다. "
              "새 값으로 다시 만들려면 `create --recreate`를 쓰세요(앱 Pod 재시작 필요).")
     if existing:
+        confirm_delete(existing)
         delete_all()
     tokens = {service: secrets.token_urlsafe(32) for service in SERVICES}  # 서비스마다 다른 값
     plan = [(APP_NS, f"ureka-{s}-metrics", {APP_KEY: tokens[s]}) for s in SERVICES] + [(*COLLECTOR, tokens)]
@@ -145,6 +163,7 @@ def main():
         stop("--recreate는 create에서만 씁니다.")
     check_target()
     if args.action == "delete":
+        confirm_delete([f"{ns}/{name}" for ns, name in TARGETS])
         delete_all()
     elif args.action == "create":
         create(args.recreate)
