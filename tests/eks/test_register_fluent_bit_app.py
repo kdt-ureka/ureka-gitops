@@ -209,7 +209,26 @@ class ValuesTests(unittest.TestCase):
                 'INFO:     x.x.x.x - "GET /api/recommend/v1/home?size=10 HTTP/1.1" 500 Internal Server Error',
             'INFO:     2001:db8::1:43210 - "GET /api/chat/v1/x HTTP/1.1" 404 Not Found':
                 'INFO:     x.x.x.x - "GET /api/chat/v1/x HTTP/1.1" 404 Not Found',
+            # nginx(frontend): 맨 앞 접속 주소와 맨 뒤 X-Forwarded-For. 경로·상태 코드·User-Agent는 남는다.
+            '10.0.1.5 - - [04/Dec/2026:05:00:00 +0000] "GET /api/content/v1/works?size=10 HTTP/1.1" 200 512 '
+            '"https://ureka.example/home" "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" "203.0.113.7"':
+                'x.x.x.x - - [04/Dec/2026:05:00:00 +0000] "GET /api/content/v1/works?size=10 HTTP/1.1" 200 512 '
+                '"https://ureka.example/home" "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" "x.x.x.x"',
+            '10.0.1.5 - - [04/Dec/2026:05:00:00 +0000] "POST /api/auth/v1/login HTTP/1.1" 401 87 "-" "curl/8.7.1" '
+            '"203.0.113.7, 198.51.100.20, 10.0.0.3"':
+                'x.x.x.x - - [04/Dec/2026:05:00:00 +0000] "POST /api/auth/v1/login HTTP/1.1" 401 87 "-" "curl/8.7.1" '
+                '"x.x.x.x"',
+            '10.0.1.5 - - [04/Dec/2026:05:00:00 +0000] "GET / HTTP/1.1" 200 1024 "-" "Mozilla/5.0" '
+            '"2001:db8::7, 203.0.113.7"':
+                'x.x.x.x - - [04/Dec/2026:05:00:00 +0000] "GET / HTTP/1.1" 200 1024 "-" "Mozilla/5.0" "x.x.x.x"',
+            '10.0.1.5 - - [04/Dec/2026:05:00:00 +0000] "GET /healthz HTTP/1.1" 500 0 "-" "kube-probe/1.33" "-"':
+                'x.x.x.x - - [04/Dec/2026:05:00:00 +0000] "GET /healthz HTTP/1.1" 500 0 "-" "kube-probe/1.33" "-"',
+            '10.0.1.5 - admin [04/Dec/2026:05:00:00 +0000] "GET /a HTTP/1.1" 304 0 "-" "Mozilla/5.0"':
+                'x.x.x.x - admin [04/Dec/2026:05:00:00 +0000] "GET /a HTTP/1.1" 304 0 "-" "Mozilla/5.0"',
             # 접근 로그 모양이 아니면 그대로
+            '2026/12/04 05:00:00 [notice] 1#1: start worker processes': None,
+            '/docker-entrypoint.sh: Configuration complete; ready for start up': None,
+            '{"level":"INFO","service":"ureka-content","message":"호출 203.0.113.7 - - [x] \\"GET / HTTP/1.1\\""}': None,
             'INFO:     Application startup complete.': None,
             'ERROR:    upstream 10.0.1.5:8080 - "connection refused"': None,
             '{"level":"INFO","service":"ureka-auth","message":"요청 처리","status":401}': None,

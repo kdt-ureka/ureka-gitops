@@ -18,8 +18,11 @@
 #   JSON 로그로 바뀐 서비스는 앱이 이 줄을 남기지 않는다(docs#124 3장). 지표 수집 요청 줄도 같이 버린다.
 #   버리는 것은 "접근 로그 모양이고 응답이 2xx인 줄"뿐이다. uvicorn 기본 형식과 nginx 기본(combined) 형식 두 가지.
 #   본문에 "GET /healthz"가 들어 있을 뿐인 에러 줄, 실패한(5xx 등) 헬스 체크 줄은 남긴다.
-# - 접속 IP를 가린다: uvicorn 접근 로그(chat·recommend)의 접속 주소(IP:포트)를 x.x.x.x 로 바꿔서 보낸다(lua 필터).
-#   경로·상태 코드는 남는다. 진짜 사용자 IP는 앱 로그가 아니라 로드밸런서·WAF 기록에서 본다.
+# - 접속 IP를 가린다(lua 필터). 경로·상태 코드·User-Agent는 남는다.
+#   uvicorn 접근 로그(chat·recommend): 접속 주소(IP:포트)를 x.x.x.x 로.
+#   nginx 접근 로그(frontend): 맨 앞 접속 주소와 맨 뒤 X-Forwarded-For 칸(사용자 공인 IP, 여러 개일 수 있음)을 x.x.x.x 로.
+#   frontend는 nginx 이미지 기본 형식(main)을 쓴다. ureka-frontend에서 log_format을 바꾸면 이 필터도 같이 바꾼다.
+#   진짜 사용자 IP는 앱 로그가 아니라 로드밸런서·WAF 기록에서 본다.
 # - JSON 줄은 칸을 풀어서 보낸다(Merge_Log). CloudWatch에서 requestId·status로 바로 거를 수 있다. JSON이 아닌 줄(시작 문구, 죽을 때 출력)은 log 칸 그대로 보낸다.
 # - 쿠버네티스 칸 중 라벨·주석은 붙이지 않는다(양만 늘린다). 네임스페이스·파드·컨테이너 이름은 붙인다.
 # - 스트림 이름: <네임스페이스>_<파드>_<컨테이너>. dev·prod는 한 그룹에서 스트림 이름으로 나눈다.
@@ -115,14 +118,32 @@ spec:
         # 차트가 /fluent-bit/scripts/ 아래에 파일로 넣어 준다.
         luaScripts:
           mask_client_ip.lua: |
-            -- uvicorn 접근 로그(INFO:     10.0.1.5:43210 - "GET /x HTTP/1.1" 200 OK)의 접속 주소를 x.x.x.x 로 바꾼다.
-            -- 요청 경로와 상태 코드는 그대로 둔다. 다른 모양의 줄은 건드리지 않는다.
+            -- 접근 로그의 접속 주소를 x.x.x.x 로 바꾼다. 요청 경로·상태 코드·User-Agent는 그대로 둔다.
+            -- 접근 로그 모양이 아닌 줄은 건드리지 않는다.
+            -- 1) uvicorn(chat·recommend): INFO:     10.0.1.5:43210 - "GET /x HTTP/1.1" 200 OK
+            -- 2) nginx(frontend, 이미지 기본 main 형식): 맨 앞 접속 주소와 맨 뒤 X-Forwarded-For 칸.
+            --    10.0.1.5 - - [02/Dec/2026:05:00:00 +0000] "GET /x HTTP/1.1" 200 5 "-" "Mozilla/5.0" "203.0.113.7, 10.0.0.3"
+            --    X-Forwarded-For에 주소가 여러 개여도 칸 전체를 x.x.x.x 하나로 바꾼다. 비어 있으면("-") 그대로 둔다.
+            local NGINX_HEAD = '^%S+( %- %S+ %[[^%]]+%] "[^"]*" %d+ %d+ "[^"]*" "[^"]*")'
+
             function mask_client_ip(tag, timestamp, record)
                 local log = record["log"]
                 if type(log) ~= "string" then
                     return 0, timestamp, record
                 end
                 local masked, count = string.gsub(log, '^(INFO:%s+)%S+( %- ")', "%1x.x.x.x%2", 1)
+                if count == 0 then
+                    local body, forwarded = string.match(log, NGINX_HEAD .. ' "([^"]*)"$')
+                    if body then
+                        if forwarded ~= "-" then
+                            forwarded = "x.x.x.x"
+                        end
+                        masked, count = "x.x.x.x" .. body .. ' "' .. forwarded .. '"', 1
+                    else
+                        -- X-Forwarded-For 칸이 없는 형식(combined)
+                        masked, count = string.gsub(log, NGINX_HEAD .. "$", "x.x.x.x%1", 1)
+                    end
+                end
                 if count == 0 then
                     return 0, timestamp, record
                 end
