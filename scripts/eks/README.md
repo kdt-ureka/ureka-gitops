@@ -126,6 +126,46 @@ prod는 등록 전에 두 도구를 순서대로 쓴다(둘 다 `check`는 변�
 - `seed_prod_secrets.py check|create`: `ureka/eks/prod/app`을 새 값으로 한 번 만든다. 있으면 멈춘다.
 - `bootstrap_prod_db.py check|apply`: 같은 RDS에 `<db>_prod` DB·계정을 만든다(임시 Secret·Job은 끝나면 지우고 확인).
 
+## 앱 지표 수집 토큰 (#37)
+
+`prepare_metrics_tokens.py`는 dev의 auth·content 지표(9091 포트)를 Prometheus가 읽을 때 쓰는 토큰 Secret 3개를
+클러스터 안에 만든다. AWS는 읽기만 한다(대상 주소 확인). 값은 실행할 때 만들고 화면·인자·파일에 남기지 않는다.
+EKS를 다시 만들면 Secret도 사라지므로 켤 때마다 한 번 실행한다.
+
+| Secret | 키 | 읽는 쪽 | 이름의 근거 |
+|---|---|---|---|
+| `dev/ureka-auth-metrics` | `METRICS_SCRAPE_TOKEN` | auth Pod | `charts/ureka-backend/templates/deployment.yaml`(`<name>-metrics`) |
+| `dev/ureka-content-metrics` | `METRICS_SCRAPE_TOKEN` | content Pod | 같은 파일 |
+| `monitoring/ureka-metrics-tokens` | `auth`, `content` | Prometheus | `environments/eks/observability/values.yaml`(`appMetrics.tokenSecret`), `charts/ureka-observability/templates/workloads.yaml`(키), `files/prometheus.yml`(`X-Internal-Token`) |
+
+같은 서비스의 값은 양쪽이 같고, auth와 content의 값은 서로 다르다.
+
+AWS SSO 로그인이 필요하다. 모든 동작은 시작할 때 kubeconfig의 서버 주소를 AWS가 알려 주는 `ureka-eks` 접속 주소
+(`aws eks describe-cluster`, 서울, 읽기 전용)와 통째로 비교한다. 다르거나 조회가 실패하면 아무것도 바꾸지 않고 멈춘다.
+프로필은 `UREKA_OPS_PROFILE`이 있으면 그것을, 없으면 AWS CLI 기본 설정을 쓴다. 승인 계정 ID까지 대조하지는 않는다.
+
+```sh
+# 1. 실행 전 확인 (읽기만). context·서버 주소가 ureka-eks가 아니거나 dev·monitoring 네임스페이스가 없으면 멈춘다.
+python3 scripts/eks/prepare_metrics_tokens.py check
+# 2. 실행. 셋 중 하나라도 이미 있으면 아무것도 바꾸지 않고 멈춘다.
+python3 scripts/eks/prepare_metrics_tokens.py create
+# 3. 실행 후 확인. "준비됨"과 "auth 값: 양쪽 같음", "content 값: 양쪽 같음"이 나와야 한다.
+python3 scripts/eks/prepare_metrics_tokens.py check
+# 되돌리기 (셋을 지운다). 지울 이름을 보여 주고 클러스터 이름 ureka-eks 입력을 기다린다.
+python3 scripts/eks/prepare_metrics_tokens.py delete
+```
+
+- `delete`와, 지울 것이 있는 `create --recreate`는 터미널에서 `ureka-eks`를 정확히 입력해야 진행한다.
+  빈 입력·다른 글자·터미널이 아닌 실행(파이프·자동화)은 아무것도 지우지 않고 멈춘다. 건너뛰는 옵션은 없다.
+
+- `monitoring` 네임스페이스는 관측 앱을 처음 Sync할 때 생긴다. 그 전에는 2번이 멈춘다.
+- 중간에 실패하면 만든 것과 못 만든 것을 보여 준다. 값은 메모리에만 있어서 이어서 만들 수 없다.
+  원인을 고친 뒤 `create --recreate`로 셋을 지우고 새 값으로 다시 만든다.
+- 앱 지표를 켠 뒤에 `--recreate`나 `delete`를 쓰면, 떠 있는 Pod는 옛 값을 쥐고 있어 수집이 401로 끊긴다.
+  `--recreate` 뒤에는 dev auth·content Pod를 다시 띄운다. `delete` 뒤에는 새 Pod가 Secret이 없어 뜨지 못하므로
+  앱 지표 스위치를 먼저 끈다.
+- Grafana 관리자 Secret(`ureka-grafana-admin`)은 이 도구가 만들지 않는다.
+
 ## 안전 시험
 
 ```sh
