@@ -12,6 +12,7 @@ on:
       - 'scripts/ec2/copy_eks_dev_secrets.py'
       - 'charts/ureka-eks-secrets/values.yaml'
       - 'argocd/eks/root-app.yaml'
+      - 'argocd/eks/fluent-bit-app.yaml'
       - '.github/workflows/terraform.yml'
   push:
     branches: [main]
@@ -24,6 +25,7 @@ on:
       - 'scripts/ec2/copy_eks_dev_secrets.py'
       - 'charts/ureka-eks-secrets/values.yaml'
       - 'argocd/eks/root-app.yaml'
+      - 'argocd/eks/fluent-bit-app.yaml'
       - '.github/workflows/terraform.yml'
   workflow_dispatch:
 

@@ -1,0 +1,204 @@
+# Fluent Bit 설치(gitops#46). dev·prod 서비스 컨테이너의 stdout/stderr만 CloudWatch Logs `/ureka/eks/app`(7일)으로 보낸다.
+# 결정: kdt-ureka/ureka-docs#58(앱 로그만, 보관 7일). 로그 모양: ureka-docs guides/로그-기준.md(docs#124).
+#
+# 직접 kubectl apply 하지 않는다: scripts/eks/register_fluent_bit_app.py가 승인 계정 ID를 IRSA 역할 ARN 자리에 넣어 등록한다.
+# 역할 ARN에는 계정 ID가 있어 이 PUBLIC 저장소에 쓰지 않는다. 자리표시 그대로 등록되면 STS가 거절해 로그가 나가지 않는다(안전 쪽 실패).
+# 이 Application은 Git에서 동기화되지 않는다(로드밸런서 컨트롤러와 같은 방식). 이 파일을 바꾸면 등록 스크립트를 다시 실행한다.
+#
+# 먼저 있어야 하는 것(등록 스크립트가 확인한다)
+# - shared 스택: 로그 그룹 /ureka/eks/app (infra/environments/shared/logs.tf)
+# - eks 스택: 역할 ureka-eks-fluent-bit. logging 네임스페이스의 fluent-bit 서비스계정만 맡을 수 있다(infra/environments/eks/logs.tf).
+#   그래서 아래 네임스페이스·서비스계정 이름을 바꾸면 역할의 신뢰 조건도 같이 바꾼다.
+#
+# 고정값
+# - 차트 fluent/fluent-bit 0.58.3 (appVersion 5.1.3, 2026-10-01 공개, tgz sha256 99e025e4…f954f20). 올릴 때 이 줄을 바꾸는 PR로 한다.
+# - 이미지 cr.fluentbit.io/fluent/fluent-bit:5.1.3 을 지문(digest)으로 고정한다. 차트를 올리면 지문도 같이 바꾼다.
+# - 모으는 것: /var/log/containers/ 에서 dev·prod 네임스페이스 파일만. kube-system·argocd·monitoring·logging 로그와 노드(systemd) 로그는 모으지 않는다.
+# - 헬스 체크 줄을 버린다: uvicorn(chat·recommend)과 nginx(frontend)는 프로브 요청마다 접근 로그를 남긴다(파드당 하루 약 2.6만 줄).
+#   JSON 로그로 바뀐 서비스는 앱이 이 줄을 남기지 않는다(docs#124 3장). 지표 수집 요청 줄도 같이 버린다.
+#   버리는 것은 "접근 로그 모양이고 응답이 2xx인 줄"뿐이다. uvicorn 기본 형식과 nginx 기본(combined) 형식 두 가지.
+#   본문에 "GET /healthz"가 들어 있을 뿐인 에러 줄, 실패한(5xx 등) 헬스 체크 줄은 남긴다.
+# - 접속 IP를 가린다(lua 필터). 경로·상태 코드·User-Agent는 남는다.
+#   uvicorn 접근 로그(chat·recommend): 접속 주소(IP:포트)를 x.x.x.x 로.
+#   nginx 접근 로그(frontend): 맨 앞 접속 주소와 맨 뒤 X-Forwarded-For 칸(사용자 공인 IP, 여러 개일 수 있음)을 x.x.x.x 로.
+#   frontend는 nginx 이미지 기본 형식(main)을 쓴다. ureka-frontend에서 log_format을 바꾸면 이 필터도 같이 바꾼다.
+#   진짜 사용자 IP는 앱 로그가 아니라 로드밸런서·WAF 기록에서 본다.
+# - JSON 줄은 칸을 풀어서 보낸다(Merge_Log). CloudWatch에서 requestId·status로 바로 거를 수 있다. JSON이 아닌 줄(시작 문구, 죽을 때 출력)은 log 칸 그대로 보낸다.
+# - 쿠버네티스 칸 중 라벨·주석은 붙이지 않는다(양만 늘린다). 네임스페이스·파드·컨테이너 이름은 붙인다.
+# - 스트림 이름: <네임스페이스>_<파드>_<컨테이너>. dev·prod는 한 그룹에서 스트림 이름으로 나눈다.
+# - 로그 그룹을 만들거나 보관 기간을 바꾸지 않는다(auto_create_group Off, 역할에도 그 권한이 없다).
+# - 네임스페이스 logging은 Pod Security privileged다. 노드 폴더를 읽는 hostPath가 baseline부터 막혀서다.
+#   대신 노드에서는 /var/log/containers, /var/log/pods 두 폴더만 읽기 전용으로 연다(/var/log 전체는 열지 않는다).
+#   컨테이너는 읽기 전용 루트, 권한 상승 없음, capability 전부 제거로 띄운다.
+#   privileged 네임스페이스라 여기에는 Fluent Bit만 둔다. 다른 것을 이 네임스페이스에 넣지 않는다.
+# - 읽은 위치(DB)는 노드의 /var/fluent-bit/state에 둔다. 파드가 다시 떠도 같은 줄을 또 보내거나 건너뛰지 않게.
+# - 노드는 NAT로 바깥에 나간다(eks 스택). logging 네임스페이스에는 NetworkPolicy가 없다(dev·prod 정책은 그 네임스페이스에만 걸린다).
+# - 프로젝트: default. ClusterRole(파드·네임스페이스 읽기)을 만들어 ureka-eks-* 프로젝트에는 둘 수 없다.
+#
+# 확인(설치 뒤, 읽기만)
+#   kubectl --context ureka-eks -n logging get ds fluent-bit
+#   kubectl --context ureka-eks -n logging logs ds/fluent-bit --tail=50
+#   aws logs tail /ureka/eks/app --since 10m --region ap-northeast-2
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fluent-bit
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://fluent.github.io/helm-charts
+    chart: fluent-bit
+    targetRevision: 0.58.3
+    helm:
+      releaseName: fluent-bit
+      valuesObject:
+        kind: DaemonSet
+        # 이미지를 지문(digest)으로 고정한다. 태그 5.1.3이 나중에 다른 내용으로 바뀌어도 같은 이미지만 받는다.
+        # 여러 CPU 묶음(index)의 지문이라 amd64·arm64 노드 모두 받는다. 차트를 올릴 때 태그와 지문을 같이 바꾼다.
+        image:
+          repository: cr.fluentbit.io/fluent/fluent-bit
+          tag: "5.1.3"
+          digest: sha256:c5542543523c9678398dd78d927c05e8425ec15b038f226b67b3b019b1a70845
+        # 차트의 helm test 파드(busybox:latest)는 만들지 않는다.
+        testFramework:
+          enabled: false
+        serviceAccount:
+          create: true
+          name: fluent-bit
+          annotations:
+            eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID_INJECTED_AT_REGISTRATION:role/ureka-eks-fluent-bit"
+        rbac:
+          create: true
+          nodeAccess: false
+          eventsAccess: false
+        securityContext:
+          # /var/log/pods 파일은 root 소유(0640)라 root로 읽는다. 쓰기·권한 상승은 막는다.
+          runAsUser: 0
+          runAsNonRoot: false
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 20m
+            memory: 48Mi
+          limits:
+            memory: 128Mi
+        serviceMonitor:
+          enabled: false
+        networkPolicy:
+          enabled: false
+        logLevel: info
+        daemonSetVolumes:
+          # 노드의 /var/log 전체가 아니라 컨테이너 로그 두 폴더만 연다.
+          # containers 안 파일은 pods 안 진짜 파일을 가리키는 바로가기(symlink)라 둘 다 필요하다.
+          - name: varlogcontainers
+            hostPath:
+              path: /var/log/containers
+          - name: varlogpods
+            hostPath:
+              path: /var/log/pods
+          - name: state
+            hostPath:
+              path: /var/fluent-bit/state
+              type: DirectoryOrCreate
+        daemonSetVolumeMounts:
+          - name: varlogcontainers
+            mountPath: /var/log/containers
+            readOnly: true
+          - name: varlogpods
+            mountPath: /var/log/pods
+            readOnly: true
+          - name: state
+            mountPath: /var/fluent-bit/state
+        # 차트가 /fluent-bit/scripts/ 아래에 파일로 넣어 준다.
+        luaScripts:
+          mask_client_ip.lua: |
+            -- 접근 로그의 접속 주소를 x.x.x.x 로 바꾼다. 요청 경로·상태 코드·User-Agent는 그대로 둔다.
+            -- 접근 로그 모양이 아닌 줄은 건드리지 않는다.
+            -- 1) uvicorn(chat·recommend): INFO:     10.0.1.5:43210 - "GET /x HTTP/1.1" 200 OK
+            -- 2) nginx(frontend, 이미지 기본 main 형식): 맨 앞 접속 주소와 맨 뒤 X-Forwarded-For 칸.
+            --    10.0.1.5 - - [02/Dec/2026:05:00:00 +0000] "GET /x HTTP/1.1" 200 5 "-" "Mozilla/5.0" "203.0.113.7, 10.0.0.3"
+            --    X-Forwarded-For에 주소가 여러 개여도 칸 전체를 x.x.x.x 하나로 바꾼다. 비어 있으면("-") 그대로 둔다.
+            local NGINX_HEAD = '^%S+( %- %S+ %[[^%]]+%] "[^"]*" %d+ %d+ "[^"]*" "[^"]*")'
+
+            function mask_client_ip(tag, timestamp, record)
+                local log = record["log"]
+                if type(log) ~= "string" then
+                    return 0, timestamp, record
+                end
+                local masked, count = string.gsub(log, '^(INFO:%s+)%S+( %- ")', "%1x.x.x.x%2", 1)
+                if count == 0 then
+                    local body, forwarded = string.match(log, NGINX_HEAD .. ' "([^"]*)"$')
+                    if body then
+                        if forwarded ~= "-" then
+                            forwarded = "x.x.x.x"
+                        end
+                        masked, count = "x.x.x.x" .. body .. ' "' .. forwarded .. '"', 1
+                    else
+                        -- X-Forwarded-For 칸이 없는 형식(combined)
+                        masked, count = string.gsub(log, NGINX_HEAD .. "$", "x.x.x.x%1", 1)
+                    end
+                end
+                if count == 0 then
+                    return 0, timestamp, record
+                end
+                record["log"] = masked
+                return 2, timestamp, record
+            end
+        config:
+          inputs: |
+            [INPUT]
+                Name tail
+                Path /var/log/containers/*_dev_*.log,/var/log/containers/*_prod_*.log
+                multiline.parser cri
+                Tag kube.*
+                DB /var/fluent-bit/state/tail.db
+                Mem_Buf_Limit 5MB
+                Skip_Long_Lines On
+                Refresh_Interval 10
+          filters: |
+            [FILTER]
+                Name grep
+                Match kube.*
+                Exclude log ^(INFO: +[^ ]+ - |[^ ]+ - [^ ]+ \[[^\]]+\] )"(GET|HEAD) /(healthz|readyz|metrics|actuator/prometheus)(\?[^ "]*)? HTTP/[0-9.]+" 2[0-9][0-9]( |$)
+            [FILTER]
+                Name lua
+                Match kube.*
+                script /fluent-bit/scripts/mask_client_ip.lua
+                call mask_client_ip
+            [FILTER]
+                Name kubernetes
+                Match kube.*
+                Merge_Log On
+                Keep_Log Off
+                Labels Off
+                Annotations Off
+                K8S-Logging.Parser Off
+                K8S-Logging.Exclude Off
+          outputs: |
+            [OUTPUT]
+                Name cloudwatch_logs
+                Match kube.*
+                region ap-northeast-2
+                log_group_name /ureka/eks/app
+                log_stream_prefix unmatched_
+                log_stream_template $kubernetes['namespace_name']_$kubernetes['pod_name']_$kubernetes['container_name']
+                auto_create_group Off
+                Retry_Limit 5
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+  syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/audit: baseline
+        pod-security.kubernetes.io/warn: baseline
+    syncOptions:
+      - CreateNamespace=true
+  # 자동 sync 없음. 플랫폼 구성 요소라 사람이 Sync한다.
