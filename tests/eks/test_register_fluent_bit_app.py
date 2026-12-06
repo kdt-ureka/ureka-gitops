@@ -242,6 +242,12 @@ class ValuesTests(unittest.TestCase):
         self.assertEqual(setting("Labels"), "Off")
         self.assertEqual(setting("Annotations"), "Off")
 
+    def test_stream_template_variables_are_separated_by_dot_or_comma(self):
+        # "_"로 이으면 Fluent Bit이 "Could not parse log_stream_template"로 시작하지 못한다.
+        template = re.search(r"^\s*log_stream_template (\S+)$", TEXT, re.M).group(1)
+        variable = r"\$kubernetes\['[a-z_]+'\]"
+        self.assertRegex(template, rf"^{variable}(?:[.,]{variable})*$")
+
     def test_container_cannot_write_or_escalate(self):
         for line in ("readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false", "drop: [ALL]",
                      "- name: varlogcontainers\n            mountPath: /var/log/containers\n            readOnly: true\n",
