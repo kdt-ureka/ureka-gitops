@@ -10,11 +10,16 @@ targetRevision: main
 #   dev  = 자동(prune·selfHeal). 시험용이라 병합하면 바로 반영한다.
 #   prod = 수동. 바뀌는 내용은 Git PR로만 정하고, 공개 환경에 반영하는 시점은 사람이 Argo CD에서 Sync로 따로 승인한다.
 # 네임스페이스 앱(Pod Security·Quota·RBAC)은 두 환경 모두 자동이다(안전장치라 손으로 바뀌면 바로 되돌린다).
+# metrics: 앱 지표(#37). true면 그 환경의 auth·content에 JVM 지표 포트(9091)를 켜고, 지표 포트 NetworkPolicy를 연다.
+#   dev만 켠다. 켜기 전에 토큰 Secret이 있어야 한다(scripts/eks/README.md "앱 지표 수집 토큰"). 없으면 새 Pod가 뜨지 못한다.
+#   prod는 끈다. 관측 차트가 수집 네임스페이스를 하나(dev)만 받는다.
 environments:
   - name: dev
     autoSync: true
+    metrics: true
   - name: prod
     autoSync: false
+    metrics: false
 
 # 서비스 앱. releases가 여러 개면 한 Application에 묶는다(chat: api의 PreSync 마이그레이션이 worker보다 먼저 돈다).
 services:
@@ -31,14 +36,11 @@ services:
   - name: frontend
     releases: [frontend]
 
-# JVM 지표(auth·content). EKS에는 아직 관측 스택이 없다(EC2와 같이 false).
-jvmMetricsEnabled: false
-
 # #49: prod ALB 경로는 #64 연결 전까지 닫는다. 실제 CIDR은 Git이 아닌 root Helm parameter로 주입.
 networkPolicy:
   alb:
     enabled: false
     sourceCidrs: []
+  # 지표 포트를 여는 환경은 위 environments[].metrics가 정한다. chat은 전용 수집 토큰 지원 전이라 끈다.
   metrics:
-    enabled: false
     chatEnabled: false
