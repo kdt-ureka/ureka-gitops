@@ -111,6 +111,32 @@ for apps in argocd/ec2/apps argocd/eks/apps; do
     grep -v -e '^---$' -e '^$' | sed 's#^\.\./\.\./##' | sort -u)
   echo "applications: $(printf '%s\n' "$rendered" | yq ea '[.metadata.name] | join(" ")' -)"
 done
+# chat 전달 방식(gitops#53, docs#117): api와 worker는 같은 모드여야 하고, sqs면 root 앱이 둘 다에 큐 주소·IRSA 역할을 넣어야 한다(반대로 db면 넣지 않는다).
+chat_mode() { # 환경 values 폴더, 릴리스(chat|chat-worker)
+  helm template "$2" charts/ureka-backend -f "environments/base/ureka-$2.yaml" -f "$1/ureka-$2.yaml" --set "image.registry=${test_registry}" |
+    yq ea 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "CHAT_WORKER_MODE") | .value' -
+}
+chat_params() { # 환경 이름, 릴리스 → root 앱이 그 릴리스에 넣는 sqs 관련 파라미터 이름(정렬)
+  helm template root argocd/eks/apps --set "ecrRegistry=${test_registry}" |
+    yq ea "select(.metadata.name == \"ureka-chat-eks-${1}\") | .spec.sources[] | select(.helm.releaseName == \"${2}\") | .helm.parameters[].name" - |
+    grep -E '^(envOverrides\.CHAT_SQS_QUEUE_URL|serviceAccount\.)' | sort | paste -sd, - || true
+}
+for envdir in environments/eks/*/; do
+  envdir="${envdir%/}"; env="$(basename "$envdir")"
+  [ -f "${envdir}/ureka-chat.yaml" ] && [ -f "${envdir}/ureka-chat-worker.yaml" ] || continue
+  echo "== chat 전달 방식 (${env})"
+  api_mode="$(chat_mode "$envdir" chat)"; worker_mode="$(chat_mode "$envdir" chat-worker)"
+  if [ "$api_mode" != "$worker_mode" ] || ! [[ "$api_mode" =~ ^(db|sqs)$ ]]; then
+    echo "::error file=${envdir}::chat api(${api_mode:-없음})와 worker(${worker_mode:-없음})의 CHAT_WORKER_MODE가 다르거나 db·sqs가 아니다"; status=1
+  fi
+  want=""; [ "$api_mode" = sqs ] && want="envOverrides.CHAT_SQS_QUEUE_URL,serviceAccount.create,serviceAccount.roleArn"
+  for release in chat chat-worker; do
+    got="$(chat_params "$env" "$release")"
+    [ "$got" = "$want" ] || { echo "::error file=${envdir}::${release}: 모드 ${api_mode}인데 root 앱 sqs 파라미터가 맞지 않다(기대 '${want}', 실제 '${got}'; argocd/eks/apps/values.yaml chatSqs 확인)"; status=1; }
+  done
+  echo "mode: ${api_mode}"
+done
+
 # root 앱 파일(Git)은 레지스트리 빈칸이어야 한다(등록 도구가 메모리에서만 채운다).
 for root in argocd/ec2/root-app.yaml argocd/eks/root-app.yaml; do
   [ "$(yq '.spec.source.helm.parameters[] | select(.name == "ecrRegistry") | .value' "$root")" = "" ] ||

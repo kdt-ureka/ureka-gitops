@@ -24,6 +24,18 @@ spec:
         parameters:
           - name: image.registry
             value: {{ $registry | quote }}
+          {{- if and $e.chatSqs (or (eq . "chat") (eq . "chat-worker")) }}
+          {{- /* gitops#53 chat SQS(dev만). 계정 ID·리전은 레지스트리 주소에서 뽑아 Git에 쓰지 않는다. 이름은 infra/environments/eks/sqs.tf와 같아야 한다. */}}
+          {{- $account := regexFind "^[0-9]{12}" $registry }}
+          {{- $region := regexFind "[a-z]{2}-[a-z]+-[0-9]+" $registry }}
+          {{- $role := ternary "api" "worker" (eq . "chat") }}
+          - name: envOverrides.CHAT_SQS_QUEUE_URL
+            value: {{ printf "https://sqs.%s.amazonaws.com/%s/ureka-eks-chat-%s" $region $account $env | quote }}
+          - name: serviceAccount.create
+            value: "true"
+          - name: serviceAccount.roleArn
+            value: {{ printf "arn:aws:iam::%s:role/ureka-eks-chat-sqs-%s" $account $role | quote }}
+          {{- end }}
           {{- if or (eq . "auth") (eq . "content") }}
           - name: metrics.enabled
             value: {{ $e.metrics | default false | quote }}

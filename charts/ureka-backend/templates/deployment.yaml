@@ -33,6 +33,9 @@ spec:
     spec:
       # 앱이 Kubernetes API를 부르지 않으므로 서비스 계정 토큰을 넣지 않는다.
       automountServiceAccountToken: false
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: {{ include "ureka-backend.name" . }}
+      {{- end }}
       securityContext:
         {{- include "ureka-backend.podSecurityContext" . | nindent 8 }}
       containers:
