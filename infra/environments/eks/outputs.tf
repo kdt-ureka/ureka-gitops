@@ -23,3 +23,12 @@ output "fluent_bit_role_name" {
   description = "gitops#46 Fluent Bit IRSA role name (logging:fluent-bit). ARN = account ID + this name; keep the ARN out of Git."
   value       = aws_iam_role.fluent_bit.name
 }
+output "chat_sqs_names" {
+  description = "gitops#53 chat SQS queue/DLQ and IRSA role names (dev only). URL/ARN = account ID + these names; keep them out of Git."
+  value = {
+    queue       = aws_sqs_queue.chat.name
+    dlq         = aws_sqs_queue.chat_dlq.name
+    api_role    = aws_iam_role.chat_sqs["api"].name
+    worker_role = aws_iam_role.chat_sqs["worker"].name
+  }
+}

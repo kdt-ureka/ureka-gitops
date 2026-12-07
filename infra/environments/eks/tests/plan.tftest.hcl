@@ -9,6 +9,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.ap-northeast-2.amazonaws.com/id/TEST" }
   }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws:sqs:ap-northeast-2:123456789012:mock-queue", id = "https://sqs.ap-northeast-2.amazonaws.com/123456789012/mock-queue" }
+  }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
   }
@@ -192,5 +195,46 @@ run "fluent_bit_writes_only_app_log_group" {
       jsondecode(aws_iam_role_policy.fluent_bit.policy).Statement[0].Resource == ["arn:aws:logs:ap-northeast-2:123456789012:log-group:/ureka/eks/app:*"]
     )
     error_message = "Fluent Bit may only create streams and put events in /ureka/eks/app (no group create, retention or delete)."
+  }
+}
+run "chat_queue_matches_contract_and_irsa_is_least_privilege" {
+  command = apply
+  assert {
+    condition = (
+      aws_sqs_queue.chat.name == "ureka-eks-chat-dev" && aws_sqs_queue.chat_dlq.name == "ureka-eks-chat-dev-dlq" &&
+      aws_sqs_queue.chat.receive_wait_time_seconds == 20 && aws_sqs_queue.chat.visibility_timeout_seconds == 30 &&
+      aws_sqs_queue.chat.message_retention_seconds == 3600 && aws_sqs_queue.chat_dlq.message_retention_seconds == 345600 &&
+      aws_sqs_queue.chat.sqs_managed_sse_enabled && aws_sqs_queue.chat_dlq.sqs_managed_sse_enabled &&
+      aws_sqs_queue.chat.fifo_queue != true &&jsondecode(aws_sqs_queue.chat.redrive_policy).maxReceiveCount == 3 &&
+      jsondecode(aws_sqs_queue.chat.redrive_policy).deadLetterTargetArn == aws_sqs_queue.chat_dlq.arn
+    )
+    error_message = "Chat queue must match docs#117: Standard, wait 20s, visibility 30s, retention 1h/4d, SSE-SQS, DLQ after 3 receives."
+  }
+  assert {
+    condition = (
+      toset(keys(aws_iam_role.chat_sqs)) == toset(["api", "worker"]) &&
+      jsondecode(aws_iam_role.chat_sqs["api"].assume_role_policy).Statement[0].Condition.StringEquals["${local.oidc_host}:sub"] == "system:serviceaccount:dev:ureka-chat" &&
+      jsondecode(aws_iam_role.chat_sqs["worker"].assume_role_policy).Statement[0].Condition.StringEquals["${local.oidc_host}:sub"] == "system:serviceaccount:dev:ureka-chat-worker" &&
+      alltrue([for r in aws_iam_role.chat_sqs :
+        length(jsondecode(r.assume_role_policy).Statement) == 1 &&
+        jsondecode(r.assume_role_policy).Statement[0].Action == "sts:AssumeRoleWithWebIdentity" &&
+        jsondecode(r.assume_role_policy).Statement[0].Principal.Federated == aws_iam_openid_connect_provider.this.arn &&
+        jsondecode(r.assume_role_policy).Statement[0].Condition.StringEquals["${local.oidc_host}:aud"] == "sts.amazonaws.com" &&
+        length(keys(jsondecode(r.assume_role_policy).Statement[0].Condition)) == 1
+      ])
+    )
+    error_message = "Chat SQS trust must be exactly dev:ureka-chat (api) and dev:ureka-chat-worker (worker) with the STS audience (StringEquals only)."
+  }
+  assert {
+    condition = (
+      toset(jsondecode(aws_iam_role_policy.chat_sqs["api"].policy).Statement[0].Action) == toset(["sqs:SendMessage", "sqs:GetQueueAttributes"]) &&
+      toset(jsondecode(aws_iam_role_policy.chat_sqs["worker"].policy).Statement[0].Action) == toset(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]) &&
+      alltrue([for p in aws_iam_role_policy.chat_sqs :
+        length(jsondecode(p.policy).Statement) == 1 &&
+        jsondecode(p.policy).Statement[0].Effect == "Allow" &&
+        jsondecode(p.policy).Statement[0].Resource == [aws_sqs_queue.chat.arn]
+      ])
+    )
+    error_message = "API may only SendMessage/GetQueueAttributes and worker only Receive/Delete/ChangeVisibility/GetQueueAttributes, on the main queue ARN only (no DLQ, no wildcard)."
   }
 }
