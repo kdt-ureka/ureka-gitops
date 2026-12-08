@@ -19,6 +19,7 @@ from pathlib import Path
 REPO = "https://github.com/kdt-ureka/ureka-gitops.git"
 SERVER = "https://kubernetes.default.svc"
 ENVS = ("dev", "prod")
+DEV_PAUSABLE = {"ureka-chat", "ureka-chat-worker"}
 PROJECTS = {"ureka-eks-platform", "ureka-eks-dev", "ureka-eks-prod"}
 SECRET_ENV = {"DB_PASSWORD", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "EMAIL_CODE_SECRET",
               "INTERNAL_SERVICE_TOKEN", "AI_API_KEY", "AI_MODE"}
@@ -255,8 +256,10 @@ def check_shape(env, svc):
             errors.append(f"{env}: auth CPU 요청이 {AUTH_CPU_REQUEST}가 아니다: {req.get('cpu')}")
     for name, o in by_name.items():
         replicas = o["spec"].get("replicas", 1)
-        if env == "dev" and replicas != 1:
-            errors.append(f"dev: {name} replicas={replicas}(dev는 모두 1)")
+        # chat 두 앱만 dev에서 잠시 0개를 허용한다(0006 마이그레이션 전 DB 점검 동안 구 Pod를 띄우지 않기 위함).
+        paused_ok = replicas == 0 and name in DEV_PAUSABLE
+        if env == "dev" and replicas != 1 and not paused_ok:
+            errors.append(f"dev: {name} replicas={replicas}(dev는 모두 1, chat·chat-worker만 잠시 0 허용)")
     if env == "prod" and auth and auth["spec"].get("replicas") != 2:
         errors.append("prod: auth는 2개(50% 카나리)여야 한다")
     for o in workloads(svc):

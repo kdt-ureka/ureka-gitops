@@ -205,6 +205,14 @@ class Mutations(unittest.TestCase):
         self.assertTrue(m.check_env_values("prod", svc))
 
     # 모양
+    def test_dev_chat_zero_replicas_allowed_but_other_services_not(self):
+        svc = copy.deepcopy(self.svc["dev"])
+        self.obj(svc, "Deployment", "ureka-chat")["spec"]["replicas"] = 0
+        self.obj(svc, "Deployment", "ureka-chat-worker")["spec"]["replicas"] = 0
+        self.assertEqual(m.check_shape("dev", svc), [])
+        self.obj(svc, "Deployment", "ureka-content")["spec"]["replicas"] = 0
+        self.assertTrue(m.check_shape("dev", svc))
+
     def test_dev_two_replicas_fails(self):
         svc = copy.deepcopy(self.svc["dev"])
         self.obj(svc, "Deployment", "ureka-content")["spec"]["replicas"] = 2
