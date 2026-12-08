@@ -153,7 +153,7 @@ def create(recreate):
             print(f"  [실패] {namespace}/{name}: {error}")
             print("  만든 것: " + (", ".join(f"{ns}/{n}" for ns, n, _ in plan[:done]) or "없음"))
             print("  못 만든 것: " + ", ".join(f"{ns}/{n}" for ns, n, _ in plan[done:]))
-            stop("값이 메모리에만 있어 이어서 만들 수 없습니다. 원인을 고친 뒤 `create --recreate`로 셋을 다시 만드세요.")
+            stop("값이 메모리에만 있어 이어서 만들 수 없습니다. 원인을 고친 뒤 `create --recreate`로 넷을 다시 만드세요.")
         print(f"  [만듦] {namespace}/{name}")
 
 

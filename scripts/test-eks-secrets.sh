@@ -62,6 +62,9 @@ before=$status
 while read -r ref; do
   # ureka-auth-mail(SES SMTP)은 prod만 만든다. base env의 참조는 optional이고 dev는 Mailpit이라 없어야 한다(아래 prod 전용 검사).
   # ureka-auth-turnstile(봇 확인 비밀키)도 prod만 만든다(dev는 스위치 꺼짐).
+  # ureka-chat-metrics(chat 지표 전용 토큰)는 ExternalSecret이 아니라 scripts/eks/prepare_metrics_tokens.py가 클러스터 안에서 만든다.
+  # base env의 참조는 optional이라 없어도 Pod는 뜨고, 지표 경로만 401로 닫힌다. dev·prod 모두 ExternalSecret에 없어야 한다.
+  case "$ref" in ureka-chat-metrics/*) continue ;; esac
   case "$ref" in ureka-auth-mail/*|ureka-auth-turnstile/*) ;; *) grep -qxF "$ref" "${TMPDIR:-/tmp}/eks-secrets-dev.keys" || fail "dev에 ${ref}가 없음" ;; esac
   case "$ref" in ureka-chat-ai/*) continue ;; esac
   grep -qxF "$ref" "${TMPDIR:-/tmp}/eks-secrets-prod.keys" || fail "prod에 ${ref}가 없음"
