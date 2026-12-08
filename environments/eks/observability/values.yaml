@@ -31,14 +31,14 @@ components:
       limits: {cpu: 200m, memory: 256Mi}
 # storageclass/gp3.yaml(EBS gp3, 암호화). PVC는 차트 고정값 그대로 Prometheus 5Gi + Grafana 1Gi, 보관 3일·2GB.
 storageClassName: gp3
-# 앱 지표(auth·content)는 dev만 수집한다. 차트가 appNamespace 하나만 받는다(prod에는 아무것도 만들지 않는다).
+# 앱 지표(auth·content·chat)는 dev만 수집한다. 차트가 appNamespace 하나만 받는다(prod에는 아무것도 만들지 않는다).
 # 켜면 dev에 Pod 조회 Role·RoleBinding과 지표 포트 NetworkPolicy(obs-auth-metrics·obs-content-metrics)가 생긴다.
 # 같은 허용을 charts/ureka-networkpolicy(metrics-ureka-auth·metrics-ureka-content)도 만든다. 둘 다 monitoring의 obs-prometheus만 연다.
-# 순서: 토큰 Secret 3개(scripts/eks/prepare_metrics_tokens.py) → 이 값과 argocd/eks/apps/values.yaml의 dev metrics → 관측 앱 수동 Sync.
+# 순서: 토큰 Secret 4개(scripts/eks/prepare_metrics_tokens.py) → 이 값과 argocd/eks/apps/values.yaml의 dev metrics → 관측 앱 수동 Sync.
 appNamespace: dev
 appMetrics:
   enabled: true
-  chatEnabled: false
+  chatEnabled: true
   tokenSecret: ureka-metrics-tokens
 # monitoring 네임스페이스에 사람이 만든다(argocd/eks/observability-app.yaml 머리말). admin-user/admin-password 키. Git에 값 없음.
 grafanaAdminSecret: ureka-grafana-admin

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""EKS 앱 지표 수집 토큰 Secret 3개를 클러스터 안에 만든다 (gitops#37, 방법 B). AWS는 읽기만 한다(대상 주소 확인).
+"""EKS 앱 지표 수집 토큰 Secret 4개를 클러스터 안에 만든다 (gitops#37, 방법 B). AWS는 읽기만 한다(대상 주소 확인).
 
   dev/ureka-auth-metrics            키 METRICS_SCRAPE_TOKEN   auth Pod가 읽는다
   dev/ureka-content-metrics         키 METRICS_SCRAPE_TOKEN   content Pod가 읽는다
-  monitoring/ureka-metrics-tokens   키 auth, content          Prometheus가 읽는다 (위 두 값과 같다)
+  dev/ureka-chat-metrics            키 CHAT_METRICS_TOKEN     chat api Pod가 읽는다 (업무용 INTERNAL_SERVICE_TOKEN과 별개 값)
+  monitoring/ureka-metrics-tokens   키 auth, content, chat   Prometheus가 읽는다 (위 세 값과 같다)
 
   check              읽기만 한다. Secret이 있는지, 양쪽 값이 같은지 보여 준다.
-  create             셋 다 없을 때만 만든다. 하나라도 있으면 아무것도 바꾸지 않고 멈춘다.
-  create --recreate  셋을 지우고 새 값으로 다시 만든다. 앱 Pod를 다시 띄워야 새 값을 읽는다.
-  delete             셋을 지운다 (되돌리기).
+  create             넷 다 없을 때만 만든다. 하나라도 있으면 아무것도 바꾸지 않고 멈춘다.
+  create --recreate  넷을 지우고 새 값으로 다시 만든다. 앱 Pod를 다시 띄워야 새 값을 읽는다.
+  delete             넷을 지운다 (되돌리기).
   지우는 두 경우(create --recreate, delete)는 지울 이름을 보여 주고, 터미널에서 클러스터 이름 ureka-eks를
   정확히 입력해야 진행한다. 빈 입력·다른 글자·터미널이 아니면 멈춘다.
 
@@ -26,8 +27,10 @@ import sys
 
 CONTEXT = "ureka-eks"
 REGION = "ap-northeast-2"
-SERVICES = ("auth", "content")
-APP_NS, APP_KEY = "dev", "METRICS_SCRAPE_TOKEN"
+SERVICES = ("auth", "content", "chat")
+APP_NS = "dev"
+# 앱이 읽는 Secret 키. chat은 자기 지표 전용 이름이고 업무용 토큰과 섞지 않는다.
+APP_KEYS = {"auth": "METRICS_SCRAPE_TOKEN", "content": "METRICS_SCRAPE_TOKEN", "chat": "CHAT_METRICS_TOKEN"}
 COLLECTOR = ("monitoring", "ureka-metrics-tokens")
 TARGETS = [(APP_NS, f"ureka-{s}-metrics") for s in SERVICES] + [COLLECTOR]
 
@@ -89,7 +92,7 @@ def show_state():
         print(f"  {namespace}/{name}: {'있음' if data is not None else '없음'}")
     ok = all(data is not None for data in found.values())
     for service in SERVICES:
-        app = (found[(APP_NS, f"ureka-{service}-metrics")] or {}).get(APP_KEY)
+        app = (found[(APP_NS, f"ureka-{service}-metrics")] or {}).get(APP_KEYS[service])
         collector = (found[COLLECTOR] or {}).get(service)
         same = bool(app) and app == collector
         print(f"  {service} 값: {'양쪽 같음' if same else '확인 안 됨(없거나 서로 다름)'}")
@@ -143,7 +146,7 @@ def create(recreate):
         confirm_delete(existing)
         delete_all()
     tokens = {service: secrets.token_urlsafe(32) for service in SERVICES}  # 서비스마다 다른 값
-    plan = [(APP_NS, f"ureka-{s}-metrics", {APP_KEY: tokens[s]}) for s in SERVICES] + [(*COLLECTOR, tokens)]
+    plan = [(APP_NS, f"ureka-{s}-metrics", {APP_KEYS[s]: tokens[s]}) for s in SERVICES] + [(*COLLECTOR, tokens)]
     for done, (namespace, name, values) in enumerate(plan):
         error = create_secret(namespace, name, values)
         if error:
@@ -155,7 +158,7 @@ def create(recreate):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="EKS 앱 지표 수집 토큰 Secret 3개 (값은 출력하지 않음)")
+    parser = argparse.ArgumentParser(description="EKS 앱 지표 수집 토큰 Secret 4개 (값은 출력하지 않음)")
     parser.add_argument("action", choices=("check", "create", "delete"))
     parser.add_argument("--recreate", action="store_true", help="create에서만: 있는 Secret을 지우고 새 값으로 만든다")
     args = parser.parse_args()

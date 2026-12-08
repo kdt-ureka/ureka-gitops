@@ -41,6 +41,6 @@ networkPolicy:
   alb:
     enabled: false
     sourceCidrs: []
-  # 지표 포트를 여는 환경은 위 environments[].metrics가 정한다. chat은 전용 수집 토큰 지원 전이라 끈다.
+  # 지표 포트를 여는 환경은 위 environments[].metrics가 정한다. chat은 전용 수집 토큰(CHAT_METRICS_TOKEN, ureka-chat#70)을 쓰는 이미지부터 켠다.
   metrics:
-    chatEnabled: false
+    chatEnabled: true

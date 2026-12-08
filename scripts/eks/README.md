@@ -128,7 +128,7 @@ prod는 등록 전에 두 도구를 순서대로 쓴다(둘 다 `check`는 변�
 
 ## 앱 지표 수집 토큰 (#37)
 
-`prepare_metrics_tokens.py`는 dev의 auth·content 지표(9091 포트)를 Prometheus가 읽을 때 쓰는 토큰 Secret 3개를
+`prepare_metrics_tokens.py`는 dev의 auth·content 지표(9091 포트)와 chat 지표(8080 `/internal/v1/metrics`)를 Prometheus가 읽을 때 쓰는 토큰 Secret 4개를
 클러스터 안에 만든다. AWS는 읽기만 한다(대상 주소 확인). 값은 실행할 때 만들고 화면·인자·파일에 남기지 않는다.
 EKS를 다시 만들면 Secret도 사라지므로 켤 때마다 한 번 실행한다.
 
@@ -136,9 +136,10 @@ EKS를 다시 만들면 Secret도 사라지므로 켤 때마다 한 번 실행�
 |---|---|---|---|
 | `dev/ureka-auth-metrics` | `METRICS_SCRAPE_TOKEN` | auth Pod | `charts/ureka-backend/templates/deployment.yaml`(`<name>-metrics`) |
 | `dev/ureka-content-metrics` | `METRICS_SCRAPE_TOKEN` | content Pod | 같은 파일 |
-| `monitoring/ureka-metrics-tokens` | `auth`, `content` | Prometheus | `environments/eks/observability/values.yaml`(`appMetrics.tokenSecret`), `charts/ureka-observability/templates/workloads.yaml`(키), `files/prometheus.yml`(`X-Internal-Token`) |
+| `dev/ureka-chat-metrics` | `CHAT_METRICS_TOKEN` | chat api Pod | `environments/base/ureka-chat.yaml`의 env(선택 참조). 업무용 `INTERNAL_SERVICE_TOKEN`과 다른 값·다른 Secret |
+| `monitoring/ureka-metrics-tokens` | `auth`, `content`, `chat` | Prometheus | `environments/eks/observability/values.yaml`(`appMetrics.tokenSecret`), `charts/ureka-observability/templates/workloads.yaml`(키), `files/prometheus.yml`(`X-Internal-Token`) |
 
-같은 서비스의 값은 양쪽이 같고, auth와 content의 값은 서로 다르다.
+같은 서비스의 값은 양쪽이 같고, 세 서비스의 값은 서로 다르다. chat은 Prometheus가 `Authorization: Bearer`로 보낸다(ureka-chat#70 이미지부터 읽는다).
 
 AWS SSO 로그인이 필요하다. 모든 동작은 시작할 때 kubeconfig의 서버 주소를 AWS가 알려 주는 `ureka-eks` 접속 주소
 (`aws eks describe-cluster`, 서울, 읽기 전용)와 통째로 비교한다. 다르거나 조회가 실패하면 아무것도 바꾸지 않고 멈춘다.
@@ -147,11 +148,11 @@ AWS SSO 로그인이 필요하다. 모든 동작은 시작할 때 kubeconfig의 
 ```sh
 # 1. 실행 전 확인 (읽기만). context·서버 주소가 ureka-eks가 아니거나 dev·monitoring 네임스페이스가 없으면 멈춘다.
 python3 scripts/eks/prepare_metrics_tokens.py check
-# 2. 실행. 셋 중 하나라도 이미 있으면 아무것도 바꾸지 않고 멈춘다.
+# 2. 실행. 넷 중 하나라도 이미 있으면 아무것도 바꾸지 않고 멈춘다.
 python3 scripts/eks/prepare_metrics_tokens.py create
 # 3. 실행 후 확인. "준비됨"과 "auth 값: 양쪽 같음", "content 값: 양쪽 같음"이 나와야 한다.
 python3 scripts/eks/prepare_metrics_tokens.py check
-# 되돌리기 (셋을 지운다). 지울 이름을 보여 주고 클러스터 이름 ureka-eks 입력을 기다린다.
+# 되돌리기 (넷을 지운다). 지울 이름을 보여 주고 클러스터 이름 ureka-eks 입력을 기다린다.
 python3 scripts/eks/prepare_metrics_tokens.py delete
 ```
 
@@ -160,9 +161,9 @@ python3 scripts/eks/prepare_metrics_tokens.py delete
 
 - `monitoring` 네임스페이스는 관측 앱을 처음 Sync할 때 생긴다. 그 전에는 2번이 멈춘다.
 - 중간에 실패하면 만든 것과 못 만든 것을 보여 준다. 값은 메모리에만 있어서 이어서 만들 수 없다.
-  원인을 고친 뒤 `create --recreate`로 셋을 지우고 새 값으로 다시 만든다.
+  원인을 고친 뒤 `create --recreate`로 넷을 지우고 새 값으로 다시 만든다.
 - 앱 지표를 켠 뒤에 `--recreate`나 `delete`를 쓰면, 떠 있는 Pod는 옛 값을 쥐고 있어 수집이 401로 끊긴다.
-  `--recreate` 뒤에는 dev auth·content Pod를 다시 띄운다. `delete` 뒤에는 새 Pod가 Secret이 없어 뜨지 못하므로
+  `--recreate` 뒤에는 dev auth·content·chat Pod를 다시 띄운다. `delete` 뒤에는 새 Pod가 Secret이 없어 뜨지 못하므로
   앱 지표 스위치를 먼저 끈다.
 - Grafana 관리자 Secret(`ureka-grafana-admin`)은 이 도구가 만들지 않는다.
 

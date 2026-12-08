@@ -35,9 +35,16 @@ scrape_configs:
 {{- range $name := $services }}
   - job_name: ureka-{{ $name }}
     metrics_path: {{ if eq $name "chat" }}/internal/v1/metrics{{ else }}/actuator/prometheus{{ end }}
+{{- if eq $name "chat" }}
+    # chat은 지표 전용 토큰을 Authorization: Bearer로 받는다(업무용 X-Internal-Token과 분리, ureka-chat#70).
+    authorization:
+      type: Bearer
+      credentials_file: /etc/metrics-tokens/chat
+{{- else }}
     http_headers:
       X-Internal-Token:
         files: ['/etc/metrics-tokens/{{ $name }}']
+{{- end }}
     kubernetes_sd_configs:
       - role: pod
         namespaces: {names: [{{ $.Values.appNamespace }}]}
