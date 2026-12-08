@@ -38,8 +38,9 @@ storageClassName: gp3
 appNamespace: dev
 appMetrics:
   enabled: true
-  # chat 수집은 #70 지원 이미지가 반영되는 PR에서 켠다(켜면 collector Secret의 chat 키가 필수 마운트다). 그 전에는 끈다.
-  chatEnabled: false
+  # chat 수집: #70 지원 이미지(environments/eks/dev/ureka-chat.yaml)와 함께 켠다. 켜면 collector Secret의 chat 키가 필수 마운트다.
+  # 켜기 전에 prepare_metrics_tokens.py check로 chat 키와 양쪽 값 일치를 확인한다(scripts/eks/README.md).
+  chatEnabled: true
   tokenSecret: ureka-metrics-tokens
 # monitoring 네임스페이스에 사람이 만든다(argocd/eks/observability-app.yaml 머리말). admin-user/admin-password 키. Git에 값 없음.
 grafanaAdminSecret: ureka-grafana-admin

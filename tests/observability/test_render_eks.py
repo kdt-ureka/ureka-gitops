@@ -71,12 +71,14 @@ class EksObservability(unittest.TestCase):
         outside = [d for d in self.docs if d['metadata'].get('namespace', NAMESPACE) != NAMESPACE]
         self.assertEqual({d['metadata']['namespace'] for d in outside}, {APP_NAMESPACE})
         self.assertEqual(sorted((d['kind'], d['metadata']['name']) for d in outside), [
-            ('NetworkPolicy', 'obs-auth-metrics'), ('NetworkPolicy', 'obs-content-metrics'),
+            ('NetworkPolicy', 'obs-auth-metrics'), ('NetworkPolicy', 'obs-chat-metrics'), ('NetworkPolicy', 'obs-content-metrics'),
             ('Role', 'ureka-observability-discovery'), ('RoleBinding', 'ureka-observability-discovery')])
         self.assertFalse(self.kind('Secret') + self.kind('Ingress'))  # 토큰 Secret은 Git·차트에 없다.
         for policy in (d for d in outside if d['kind'] == 'NetworkPolicy'):
             (rule,) = policy['spec']['ingress']
-            self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': 9091}])
+            # auth·content는 관리 포트 9091, chat은 관리 포트가 없어 업무 포트 8080(/internal/v1/metrics)이다.
+            port = 8080 if policy['metadata']['name'] == 'obs-chat-metrics' else 9091
+            self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': port}])
             self.assertEqual(rule['from'], [{
                 'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': NAMESPACE}},
                 'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'obs-prometheus'}}}])
@@ -87,14 +89,14 @@ class EksObservability(unittest.TestCase):
     def test_app_metrics_scrape_dev_auth_content_and_chat_with_the_prepared_token_secret(self):
         cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
         jobs = {j['job_name']: j for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']}
-        self.assertEqual(set(jobs), {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor', 'ureka-auth', 'ureka-content'})
+        self.assertEqual(set(jobs), {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor', 'ureka-auth', 'ureka-content', 'ureka-chat'})
         for name in ('auth', 'content'):
             job = jobs[f'ureka-{name}']
             self.assertEqual(job['kubernetes_sd_configs'][0]['namespaces'], {'names': [APP_NAMESPACE]})
             self.assertEqual(job['http_headers']['X-Internal-Token']['files'], [f'/etc/metrics-tokens/{name}'])
 
     def test_chat_scrape_when_enabled_uses_its_own_bearer_token(self):
-        # EKS 값은 #70 이미지가 반영되는 PR 전까지 chat 수집을 끈다. 켠 렌더(--set)로 설정을 미리 확인한다.
+        # EKS 값이 chat 수집을 켠 상태에서도, 명시적으로 켠 렌더(--set)와 같은 설정이 나오는지 확인한다.
         out = subprocess.check_output(['helm', 'template', 'ureka-observability', CHART, '-n', NAMESPACE, '-f', VALUES,
                                        '--set', 'appMetrics.chatEnabled=true'], cwd=ROOT, text=True)
         docs = [d for d in yaml.safe_load_all(out) if d]
@@ -114,8 +116,8 @@ class EksObservability(unittest.TestCase):
         prometheus = next(d for d in self.docs if d['kind'] in ('Deployment', 'StatefulSet') and d['metadata']['name'] == 'obs-prometheus')
         tokens = next(v for v in prometheus['spec']['template']['spec']['volumes'] if v['name'] == 'tokens')
         self.assertEqual(tokens['secret']['secretName'], TOKEN_TOOL.COLLECTOR[1])
-        # chat 수집이 꺼져 있는 동안은 collector의 chat 키를 필수 마운트로 요구하지 않는다(구 3개 Secret에서도 Prometheus가 뜬다).
-        self.assertEqual([i['key'] for i in tokens['secret']['items']], ['auth', 'content'])
+        # chat 수집이 켜져 있어 collector의 chat 키가 필수 마운트다(구 3개 Secret이면 Prometheus가 뜨지 못한다. README 순서).
+        self.assertEqual([i['key'] for i in tokens['secret']['items']], list(TOKEN_TOOL.SERVICES))
         self.assertEqual(TOKEN_TOOL.COLLECTOR[0], NAMESPACE)
 
     def test_apps_turn_metrics_on_for_dev_only(self):
@@ -130,7 +132,7 @@ class EksObservability(unittest.TestCase):
                 self.assertEqual(param(apps[f'ureka-{service}-eks-{env}'], 'metrics.enabled'), [expected])
             policy = apps[f'ureka-eks-networkpolicy-{env}']
             self.assertEqual(param(policy, 'metrics.enabled'), [expected])
-            self.assertEqual(param(policy, 'metrics.chatEnabled'), ['false'])  # #70 이미지 반영 PR 전까지 끈다
+            self.assertEqual(param(policy, 'metrics.chatEnabled'), [expected])  # prod에는 지표 정책을 만들지 않는다
         for name, app in apps.items():  # auth·content 말고는 지표 스위치를 받지 않는다.
             if 'networkpolicy' not in name and not any(f'ureka-{s}-eks-' in name for s in HTTP_METRICS_SERVICES):
                 self.assertEqual(param(app, 'metrics.enabled'), [], name)
@@ -208,7 +210,7 @@ class EksObservability(unittest.TestCase):
         # 같은 승인 이미지·자원 예산(250m·1024Mi)을 쓴다. 한쪽만 올리면 여기서 걸린다.
         self.assertEqual(load(VALUES)['components'], load(EC2_VALUES)['components'])
         self.assertTrue(load(VALUES)['appMetrics']['enabled'])
-        self.assertFalse(load(VALUES)['appMetrics']['chatEnabled'])  # #70 이미지 반영 PR에서 켠다
+        self.assertTrue(load(VALUES)['appMetrics']['chatEnabled'])
 
     def test_rules_only_use_kube_state_metrics_that_are_collected_and_allowed(self):
         # 규칙이 쓰는 kube_* 지표의 종류(pod·node·deployment)가 kube-state-metrics 수집 인자와 RBAC에 모두 있어야 한다.
