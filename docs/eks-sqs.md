@@ -19,21 +19,26 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 
 ## 반영 순서 (순서가 중요하다)
 
-이 PR(values)은 모드(`sqs`)·큐 주소·IRSA 역할을 **한 번에** 켠다. 병합하는 순간 dev의 chat·chat-worker가 같은 모드(`sqs`)로 다시 뜬다. 그래서 이미지와 모드 전환을 아래 순서로 나눈다.
+이 PR(values)은 모드(`sqs`)·큐 주소·IRSA 역할을 **한 번에** 켠다. 병합하는 순간 dev의 chat·chat-worker가 같은 모드(`sqs`)로 다시 뜬다. Argo CD는 켜질 때 gitops `main`을 바로 배포하므로, 병합 시점이 곧 배포 시점이다.
 
-1. **chat 이미지 PR**(chat#66 이미지, 별도 세션): dev chat·chat-worker를 올린다. 모드 설정이 없어 DB 방식으로 동작한다. 마이그레이션 Job(PreSync)이 `0005_chat_outbox`, `0006_multi_conversations`를 적용한다.
-2. **Terraform PR**(큐·IRSA·허용 목록): 병합 뒤 EKS 기동 때 infra 단계가 큐와 역할을 만든다.
-3. **values PR**(이 문서와 같은 PR): 아래 **1단계 확인이 모두 끝난 뒤에만** 병합한다. 먼저 병합하면 기동 때부터 SQS 모드로 올라오고(큐가 없으면 chat이 시작 때 큐 확인에 실패해 뜨지 못한다), 신규 접수 차단·0건 확인 없이 전환된다.
+1. **Terraform PR**(큐·IRSA·허용 목록): **기동 전에** 병합한다. 기동 때 infra 단계가 큐와 역할을 만든다.
+2. **chat 이미지 PR**(chat#66 이미지, 별도 세션): **기동 전에 병합하지 않는다.** 먼저 병합하면 DB 점검·스냅샷 전에 마이그레이션 `0006`이 실행된다. 기동 뒤 점검과 스냅샷을 마친 다음 병합한다.
+3. **values PR**(이 문서와 같은 PR): 아래 **1~2단계 확인이 모두 끝난 뒤에만** 병합한다. 먼저 병합하면 기동 때부터 SQS 모드로 올라오고(큐가 없거나 이미지가 옛 버전이면 chat이 뜨지 못한다), 신규 접수 차단·0건 확인 없이 전환된다.
 
-## 12/09 두 단계 진행
+## 12/09 단계별 진행
 
-### 1단계: 이미지를 DB 모드로 올리고 확인 (values PR 병합 전)
+점검 절차와 SQL은 점검 자료 폴더 `drafts/phase3/chat-0006-사전점검-1208/README.md`를 따른다. 그 문서는 작성자가 실제로 실행해 보지 못한 절차라고 밝히고 있으며, 아래도 기동 당일 확인 전까지는 모두 **미확인**이다.
 
-- [ ] **EC2 dev 영향 확인(0006 적용 전)**: EKS dev와 EC2 dev는 같은 DB를 쓴다. `0006_multi_conversations`는 `chat.conversations`에 `title` 열을 추가·필수로 만들고 (`actor_id`, `persona_id`) 유일 제약을 없앤다. 옛 코드의 EC2 dev chat이 이 변경으로 깨지지 않는지 chat 담당에게 확인한다. 시험 중에는 EC2 dev의 chat 유입과 worker를 멈출 수 있어야 한다(멈추는 방법·담당 확인).
-- [ ] 마이그레이션 Job 성공, alembic 버전이 `0006_multi_conversations`(그 아래 `0005_chat_outbox` 적용 포함), `chat.chat_outbox`·`chat.sqs_metrics` 테이블 존재. [읽기]
-- [ ] chat·chat-worker가 `CHAT_WORKER_MODE=db`(기본값)로 Ready, 이미지 digest가 chat#66 승격 값과 같고 두 workload가 같다. [읽기]
-- [ ] DB 방식 기본 동작(채팅 1건 접수→결과)과 부하 시험 정상. [읽기]
-- [ ] 큐·DLQ·IAM 역할이 만들어졌다(아래 A절). [읽기]
+### 1단계: 기동 → 스냅샷 → 읽기 전용 점검 → 이미지 병합 → DB 모드 확인 (values PR 병합 전)
+
+1. [ ] EKS·RDS 기동. 현재 `main` 그대로(옛 chat 이미지, `CHAT_WORKER_MODE` 미설정=DB)로 올라온다. 옛 이미지가 지금 DB 상태에서 정상 기동하는지는 미확인이다(점검에는 지장 없음). [변경]
+2. [ ] **EC2 dev 영향 확인(0006 적용 전)**: EKS dev와 EC2 dev는 같은 DB를 쓴다. `0006_multi_conversations`는 `chat.conversations`에 `title` 열을 추가·필수로 만들고 (`actor_id`, `persona_id`) 유일 제약을 없앤다. EC2 dev에 chat이 떠 있지 않은지 확인하고, 있으면 0006 전에 멈춘다. 옛 코드의 EC2 dev chat이 이 변경으로 깨지는지는 chat 담당 확인 전까지 미확인이다. [읽기]
+3. [ ] **RDS 수동 스냅샷**(이름 예: `ureka-pre-chat0006-20261209`), 상태 `available`. RDS가 꺼진 상태에서 되는지는 미확인(안 되면 기동 후). 스냅샷은 인스턴스 전체이며 복원은 운영자가 따로 판단한다. [변경]
+4. [ ] **읽기 전용 사전 점검**(점검 자료의 SQL과 판정표): revision이 `0004_rating_eligibility` 또는 `0005_chat_outbox`, 제약·트리거 존재, 대화 수, 연결이 EKS 파드뿐. 하나라도 어긋나면 이미지 병합을 중단한다. [읽기]
+5. [ ] **chat 이미지 PR 병합**: PreSync Job이 `0005_chat_outbox`·`0006_multi_conversations`를 적용한다. alembic 버전이 `0006_multi_conversations`이고 `chat.chat_outbox`·`chat.sqs_metrics`가 있다. [읽기]
+6. [ ] chat·chat-worker가 `CHAT_WORKER_MODE=db`(기본값)로 Ready, 이미지 digest가 chat#66 승격 값이고 두 workload가 같다. [읽기]
+7. [ ] DB 방식 기본 동작(채팅 1건 접수→결과, 기존 대화 제목, 새 대화, SSE)과 부하 시험 정상. [읽기]
+8. [ ] 큐·DLQ·IAM 역할이 만들어졌다(A절). [읽기]
 
 ### 2단계: 신규 접수 차단과 0건 확인
 
@@ -48,14 +53,11 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 
 표시: `[읽기]` 조회만, `[변경]` 클러스터·AWS를 바꾼다. AWS 명령은 `--profile ureka-admin --region ap-northeast-2`를 붙인다.
 
-### A. 기동 직후(values PR 병합 전, DB 방식) — 1단계에 포함
+### A. 큐·역할 확인(1단계 8번, values PR 병합 전)
 
 - [ ] 큐·DLQ 생성: `aws sqs get-queue-url --queue-name ureka-eks-chat-dev` 와 `...-dlq` 가 나온다. [읽기]
 - [ ] 큐 속성: `aws sqs get-queue-attributes --queue-url "$URL" --attribute-names All` 에서 `ReceiveMessageWaitTimeSeconds=20`, `VisibilityTimeout=30`, `MessageRetentionPeriod=3600`, `SqsManagedSseEnabled=true`, `RedrivePolicy`의 `maxReceiveCount=3`. DLQ는 보관 `345600`. [읽기]
 - [ ] IAM 역할 2개(API·worker 모두 `GetQueueAttributes` 포함. chat은 시작 때 큐 확인에 쓴다): 신뢰 정책의 `sub`가 `system:serviceaccount:dev:ureka-chat` / `...:ureka-chat-worker`, `aud`가 `sts.amazonaws.com`. [읽기]
-- [ ] 마이그레이션 적용: 위 1단계의 alembic 버전·테이블 확인과 같다. [읽기] (조회 경로는 기동 당일 사용하는 DB 접속 방법으로)
-- [ ] chat·chat-worker가 `CHAT_WORKER_MODE=db`로 Ready이고 DB 방식 부하 시험이 정상이다. [읽기]
-- [ ] 이미지가 두 workload에서 같은 digest다. [읽기]
 
 ### B. 전환(values PR 병합, docs#117 4단계) — 2~3단계 상세
 
