@@ -1,0 +1,105 @@
+# k6 부하 시나리오
+
+k6는 **가상 사용자 여러 명이 동시에 서비스를 쓰는 상황을 흉내 내는 도구**다. 스크립트에 "누가, 무엇을, 얼마나"를 적어 실행하면 끝날 때 숫자를 준다.
+
+- **RPS**: 1초에 처리한 요청 수
+- **p95**: 요청 100건 중 95번째로 느린 응답 시간. "대부분의 사용자가 이 시간 안에 응답을 받는다"는 뜻
+- **에러율**: 실패한 요청의 비율
+
+이 숫자가 Phase 4 부하 보고서(ureka-docs#78)에 들어간다. 이슈: gitops#54(이 스크립트) → #55(1차 측정) → #57(2차).
+
+## 시나리오
+
+| 이름 | 하는 일 | API | LLM 비용 |
+|---|---|---|---|
+| `browse` | 작품 조회: TOP 10 → 상세 → 비슷한 작품 → 검색 | API-CONTENT-010·002·011·003 | 없음 |
+| `login` | 로그인 반복 | API-AUTH-007 | 없음 |
+| `recommend` | 추천 상담: 로그인 → 페르소나·장르 고르기 → 장르 기반 추천 | API-CHAT-004, API-CONTENT-001, API-CHAT-008 | **있음** |
+| `chat` | 채팅: 로그인 → 메시지 전송, 답이 끝날 때까지 기다림(SSE) | API-CHAT-011·014 | **있음** |
+| `limit` | 하루 한도를 넘긴 요청이 429로 막히는지 확인 | API-CHAT-016 + 008 또는 014 | 조건부 |
+
+경로와 요청 모양은 `ureka-docs/api/ureka_API명세서_v1.0.md`를 따른다.
+
+## 실행
+
+```bash
+cd loadtest/k6
+
+# 1) 끝까지 도는지만 확인 (가상 사용자 1명, 몇 번). LLM은 부르지 않는다.
+k6 run -e BASE_URL=http://localhost:3000 -e ACCOUNTS_FILE=accounts.json main.js
+
+# 2) 실제 측정: 작품 조회 10명 + 로그인 5명, 30초 올리고 2분 유지
+k6 run -e BASE_URL=https://<dev 주소> -e ACCOUNTS_FILE=accounts.json \
+  -e PROFILE=load -e SCENARIOS=browse,login -e SUMMARY_FILE=results/1차-browse-login.json main.js
+
+# 3) 채팅: 가상 사용자 1명이 3번만 (LLM 3번)
+k6 run -e BASE_URL=https://<dev 주소> -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=chat main.js
+```
+
+`SUMMARY_FILE`을 쓰려면 `results/` 폴더를 먼저 만든다(`mkdir -p results`). 이 폴더와 `accounts.json`은 Git에 올라가지 않는다.
+
+### 옵션 (모두 `-e 이름=값`)
+
+| 이름 | 기본값 | 뜻 |
+|---|---|---|
+| `BASE_URL` | `http://localhost:3000` | 대상 주소. `/api/*`를 각 서비스로 넘기는 주소 하나(프론트 nginx, ALB). 서비스에 직접 붙을 때만 `AUTH_URL`·`CONTENT_URL`·`CHAT_URL` |
+| `SCENARIOS` | `browse,login` | 돌릴 시나리오. LLM을 부르는 것은 이름을 직접 적어야 돈다 |
+| `PROFILE` | `smoke` | `smoke`=1명이 3번, `load`=천천히 올려 유지. `browse`·`login`에만 적용 |
+| `BROWSE_VUS` / `LOGIN_VUS` | 10 / 5 | `load`일 때 가상 사용자 수 |
+| `RAMP_UP` / `HOLD` / `RAMP_DOWN` | 30s / 2m / 15s | `load`일 때 올리는·유지하는·내리는 시간 |
+| `ACCOUNTS_FILE` | 없음 | 시험 계정 JSON. 또는 `TEST_LOGIN_ID`+`TEST_PASSWORD`로 1개 |
+| `CHAT_VUS` / `CHAT_CALLS` | 1 / 3 | 채팅 가상 사용자 수(2 이하)와 **전체 호출 횟수** |
+| `RECOMMEND_VUS` / `RECOMMEND_CALLS` | 1 / 3 | 추천 가상 사용자 수와 **전체 호출 횟수** |
+| `LLM_MAX_CALLS` | 20 | 한 번 실행에서 허용하는 LLM 호출 수. 계획한 합이 넘으면 **시작하지 않는다** |
+| `LIMIT_TARGET` | `recommend` | 한도 확인 대상. `recommend`(10회) 또는 `chat`(30회) |
+| `LIMIT_MAX_PAID_CALLS` | 0 | 한도 확인이 한도를 채우려고 써도 되는 유료 호출 수 |
+| `SUMMARY_FILE` | 없음 | 전체 결과를 남길 JSON 파일 |
+
+## 결정 1: 시험 계정은 미리 만들어서 넘긴다
+
+가입은 인증 메일과 봇 확인(Turnstile)을 거쳐야 해서 k6가 계정을 만들 수 없다. 그래서 **미리 만든 계정을 파일로 받는다.**
+
+- `accounts.example.json`을 `accounts.json`으로 복사해 채운다. 비밀번호가 들어가므로 Git에 올리지 않는다(`.gitignore`에 있음).
+- `"use": "limit"` 계정은 `limit` 시나리오만 쓴다. 정상 부하 계정과 섞이지 않는다.
+- 가상 사용자는 계정을 번갈아 쓴다. `chat`은 같은 계정으로 동시에 보내면 409가 나서 **가상 사용자마다 계정 1개**가 필요하다.
+- 한도는 회원당 하루 채팅 30회, 장르 추천 10회(KST 자정에 초기화). 계정 1개로 하루에 그만큼만 돌 수 있다.
+- 로컬: `local-test-accounts.example.sql`로 계정을 넣는다(**로컬 전용**, 파일 맨 위에 실행 방법).
+- EKS dev: SQL을 쓰지 않는다. 화면에서 가입한 계정을 `accounts.json`에 적는다.
+
+## 결정 2: LLM 비용은 "횟수"로 막는다
+
+추천 1번·채팅 1번은 LLM 호출 1번이다. 보통 부하 시험처럼 "2분 동안 계속"으로 돌리면 몇 번 불릴지 알 수 없다. 그래서:
+
+1. **기본 실행은 LLM을 부르지 않는다.** `SCENARIOS`에 `recommend`·`chat`·`limit`을 직접 적어야 돈다.
+2. **시간이 아니라 횟수로 돈다.** `CHAT_CALLS=3`이면 가상 사용자가 몇 명이든 합쳐서 딱 3번이다(k6 `shared-iterations`).
+3. **실행 전체 상한이 있다.** 계획한 호출 수의 합이 `LLM_MAX_CALLS`(기본 20)를 넘으면 요청을 하나도 보내지 않고 멈춘다. 더 필요하면 비용을 확인하고 숫자를 직접 올린다.
+4. 채팅 가상 사용자는 2명까지다.
+5. 서버 쪽 회원 하루 한도(30회·10회)가 그 뒤의 안전장치다.
+
+끝나면 "서버가 접수한 LLM 호출: N건"이 나온다. 이 숫자로 비용을 확인한다.
+
+## 한도에 막힌 것과 고장을 따로 센다
+
+- **429(한도 초과)는 에러율에 넣지 않는다.** 서버가 의도대로 막은 것이라 `limited_responses`로 따로 센다.
+- 그 밖의 4xx·5xx는 에러율에 들어간다. 긴급 중단(503 `CHAT_PAID_CALLS_PAUSED`)도 여기 들어가니, 채팅 에러율이 높으면 콘솔의 오류 코드를 먼저 본다.
+- 채팅은 접수(200) 뒤에 실패할 수 있다. 이 경우는 `chat_stream_errors`로 센다.
+
+`limit` 시나리오는 남은 한도를 읽고(API-CHAT-016), 남은 만큼 보낸 뒤 그다음 요청이 `429 CHAT_DAILY_LIMIT_EXCEEDED`인지 본다. 한도를 채우는 호출도 유료라서 `LIMIT_MAX_PAID_CALLS`(기본 0)보다 많이 남았으면 아무것도 부르지 않고 실패로 끝낸다. AI가 꺼진 로컬에서 이렇게 돌린다:
+
+```bash
+k6 run -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=limit -e LIMIT_MAX_PAID_CALLS=10 main.js
+```
+
+## 결과 읽기
+
+끝나면 시나리오별 표(요청 수, RPS, p95, 에러율, 판정)가 나온다.
+
+- 판정 기준은 `main.js` 맨 위 `P95_LIMIT_MS`, `ERROR_RATE_LIMIT`에 있다. **1차 측정 전에 잡은 값**이라 12/09 측정 뒤 고친다.
+- 추천·채팅의 기준 15초는 전체 처리 기한이다. p95 5초는 "측정 목표"라서 표의 p95 값으로 따로 비교한다.
+- 채팅의 응답 시간은 **답변이 다 올 때까지** 걸린 시간이다(k6는 SSE를 끝까지 받은 뒤 한 번에 본다).
+- RPS는 "요청 수 ÷ 전체 실행 시간"이다. DB 방식과 SQS 방식을 비교할 때는 같은 옵션으로 각각 돌린다.
+
+## 아직 확인하지 못한 것
+
+- 12/08 기준, 이 맥에 k6가 없어 **실제 서버를 상대로 돌려 보지 못했다.** 문법 확인(`node --check`)만 했다. 첫 실행은 로컬 도커에서 `smoke`로 한다.
+- `local-test-accounts.example.sql`도 실행해 보지 못했다. auth 표 구조(V1~V7)를 읽고 썼다.

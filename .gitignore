@@ -77,3 +77,9 @@ __pycache__/
 
 # Private EKS plans, review records and execution logs
 .local/
+
+# k6 부하 시험: 시험 계정(비밀번호 포함)과 결과 파일
+loadtest/k6/accounts.json
+loadtest/k6/accounts.*.json
+!loadtest/k6/accounts.example.json
+loadtest/k6/results/
