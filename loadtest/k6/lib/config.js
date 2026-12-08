@@ -57,8 +57,21 @@ export const PROFILES = ['smoke', 'load', 'stress', 'spike', 'soak'];
 export const profile = env.PROFILE || 'smoke';
 if (!PROFILES.includes(profile)) throw new Error(`PROFILE은 ${PROFILES.join(', ')} 중 하나: ${profile}`);
 
+// STEPS="10,20,40,80": stress에서 계단마다의 가상 사용자 수를 직접 준다. 주지 않으면 기준 인원의 1배, 2배…로 올린다.
+// 켠 시나리오마다 같은 숫자가 걸리므로, STEPS를 쓸 때는 시나리오를 하나씩 돌린다.
+const steps = (env.STEPS || '')
+  .split(',')
+  .map((raw) => raw.trim())
+  .filter((raw) => raw !== '')
+  .map((raw) => {
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value <= 0) throw new Error(`STEPS는 1 이상의 정수 목록이어야 한다(예: 10,20,40,80): ${env.STEPS}`);
+    return value;
+  });
+
 // 기준 인원(가상 사용자 수). stress·spike는 이 숫자에 배수를 곱한다.
 export const load = {
+  steps,
   browseVus: int('BROWSE_VUS', 10),
   loginVus: int('LOGIN_VUS', 5),
   chatviewVus: int('CHATVIEW_VUS', 5),
@@ -84,6 +97,14 @@ export const abort = {
   errorRate: ratio('ABORT_ERROR_RATE', 0.2),
   delay: env.ABORT_DELAY || '30s',
 };
+
+// ---- 실행 이름표 ----
+// RUN_LABEL=db-mode 처럼 준다. 결과 표와 결과 파일에 찍혀서, DB 방식과 SQS 방식, 개선 전과 후를 나란히 놓을 때 쓴다.
+export const runLabel = (env.RUN_LABEL || '').trim();
+
+// 작품 조회는 인증 없이 되는 것이 정상이다(content SecurityConfig의 permitAll).
+// 환경이 달라 401이 나면 BROWSE_WITH_LOGIN=1로 로그인 토큰을 붙여 돌린다(계정 필요).
+export const browseWithLogin = env.BROWSE_WITH_LOGIN === '1';
 
 // ---- 로그인 토큰 ----
 // auth의 접근 토큰은 15분 뒤 만료된다. 가상 사용자는 이 시간이 지나면 다시 로그인한다(기본 10분).
@@ -165,7 +186,9 @@ export function accountForVu(vu) {
 // 시작 전에 계정이 모자라지 않은지 본다. 문제가 있으면 문장 목록을 돌려준다.
 export function accountProblems() {
   const problems = [];
-  const needsNormal = enabled.some((name) => ['login', 'chatview', 'recommend', 'chat'].includes(name));
+  const needsNormal =
+    enabled.some((name) => ['login', 'chatview', 'recommend', 'chat'].includes(name)) ||
+    (enabled.includes('browse') && browseWithLogin);
   if (needsNormal && normalAccounts.length === 0) {
     problems.push('시험 계정이 없다. ACCOUNTS_FILE 또는 TEST_LOGIN_ID·TEST_PASSWORD를 준다.');
   }

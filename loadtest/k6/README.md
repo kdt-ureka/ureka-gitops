@@ -14,7 +14,7 @@ k6는 **가상 사용자 여러 명이 동시에 서비스를 쓰는 상황을 �
 | 이름 | 하는 일 | API | LLM 비용 |
 |---|---|---|---|
 | `browse` | 작품 조회: 홈 화면(입력 선택지, TOP 10, 제목 10개 검색, 맞은 작품 상세) → 작품 상세·비슷한 작품 → 검색 화면(인기 검색어, 검색) | API-CONTENT-001·010·003·002·011, 인기 검색어 | 없음 |
-| `login` | 로그인 → 내 정보 조회 | API-AUTH-007, `users/me` | 없음 |
+| `login` | 로그인 → 내 정보 조회 → 로그아웃 | API-AUTH-007, `users/me`, `logout` | 없음 |
 | `chatview` | 채팅 화면 열기: 로그인 → 페르소나 → 대화 목록 → 메시지 목록 → 남은 한도. 메시지는 보내지 않는다 | API-CHAT-004·011·016, 메시지 목록 | 없음 |
 | `recommend` | 추천 상담: 로그인 → 페르소나·장르 고르기 → 장르 기반 추천 | API-CHAT-004, API-CONTENT-001, API-CHAT-008 | **있음** |
 | `chat` | 채팅: 로그인 → 메시지 전송, 답이 끝날 때까지 기다림(SSE) | API-CHAT-011·014 | **있음** |
@@ -34,8 +34,10 @@ k6 run -e BASE_URL=http://localhost:3000 -e ACCOUNTS_FILE=accounts.json main.js
 k6 run -e BASE_URL=<대상 주소> -e ACCOUNTS_FILE=accounts.json \
   -e PROFILE=load -e SCENARIOS=browse,login,chatview -e SUMMARY_FILE=results/load.json main.js
 
-# 3) 한계 찾기(stress), 갑자기 몰림(spike), 오래 돌리기(soak). PROFILE만 바꾼다.
-k6 run -e BASE_URL=<대상 주소> -e ACCOUNTS_FILE=accounts.json -e PROFILE=stress -e SCENARIOS=browse main.js
+# 3) 한계 찾기(stress): 10 → 20 → 40 → 80명으로 계단처럼 올린다. 시나리오는 하나씩 돌린다.
+k6 run -e BASE_URL=<대상 주소> -e ACCOUNTS_FILE=accounts.json -e PROFILE=stress -e STEPS=10,20,40,80 \
+  -e SCENARIOS=browse -e RUN_LABEL=baseline -e SUMMARY_FILE=results/baseline-browse-stress.json main.js
+#    갑자기 몰림(spike), 오래 돌리기(soak)는 PROFILE만 바꾼다.
 
 # 4) 채팅: 가상 사용자 1명이 3번만 (LLM 3번)
 k6 run -e BASE_URL=<대상 주소> -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=chat main.js
@@ -54,11 +56,14 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 | `PROFILE` | `smoke` | 부하 모양. `smoke`, `load`, `stress`, `spike`, `soak`. 아래 "부하 모양" 참고. `browse`·`login`·`chatview`에만 적용 |
 | `BROWSE_VUS` / `LOGIN_VUS` / `CHATVIEW_VUS` | 10 / 5 / 5 | **기준 인원**(가상 사용자 수). `stress`·`spike`는 여기에 배수를 곱한다 |
 | `RAMP_UP` / `HOLD` / `RAMP_DOWN` | 30s / 2m / 15s | 올리는·유지하는·내리는 시간 |
-| `STRESS_STEPS` / `STRESS_STEP` | 4 / 2m | `stress`의 계단 수와 계단마다 유지하는 시간 |
+| `STEPS` | 없음 | `stress`에서 계단마다의 가상 사용자 수를 직접 준다(예: `10,20,40,80`). 켠 시나리오마다 같은 숫자가 걸리므로 시나리오를 하나씩 돌린다 |
+| `STRESS_STEPS` / `STRESS_STEP` | 4 / 2m | `STEPS`가 없을 때의 계단 수(기준 인원의 1배, 2배…)와, 계단마다 유지하는 시간 |
+| `RUN_LABEL` | 없음 | 실행 이름표(예: `db-mode`, `sqs-mode`, `baseline`). 결과 표와 결과 파일에 찍힌다 |
+| `BROWSE_WITH_LOGIN` | 꺼짐 | `1`이면 작품 조회에 로그인 토큰을 붙인다. 인증 없이 401이 나는 환경에서만 쓴다(계정 필요) |
 | `SPIKE_MULT` / `SPIKE_RAMP` / `SPIKE_HOLD` / `SPIKE_RECOVER` | 5 / 10s / 1m / 1m | `spike`에서 몇 배로, 얼마 만에 올려, 얼마나 유지하고, 되돌린 뒤 얼마나 지켜볼지 |
 | `SOAK_HOLD` | 30m | `soak`에서 유지하는 시간 |
 | `ABORT_ERROR_RATE` / `ABORT_DELAY` | 0.2 / 30s | **중단 기준.** 에러율이 이 값(0.2 = 20%)을 넘으면 k6가 스스로 멈춘다. 시작 뒤 `ABORT_DELAY`가 지나야 판정한다 |
-| `TOKEN_MAX_AGE_SEC` | 600 | 로그인 토큰을 이 시간(초)마다 새로 받는다. auth의 토큰은 15분(900초) 뒤 만료된다 |
+| `TOKEN_MAX_AGE_SEC` | 600 | 로그인 토큰을 이 시간(초)마다 새로 받는다. auth의 토큰은 15분(900초) 뒤 만료된다. 그래도 401이 오면 한 번만 다시 로그인해서 다시 보낸다 |
 | `SEARCH_WORDS` / `HOME_TITLES` / `HOME_FEATURED` | 낱말 20개 / 제목 10개 / 10 | 검색 화면의 낱말, 홈 화면이 찾는 제목, 그중 몇 개를 찾을지(0이면 건너뜀) |
 | `ACCOUNTS_FILE` | 없음 | 시험 계정 JSON. 또는 `TEST_LOGIN_ID`+`TEST_PASSWORD`로 1개 |
 | `CHAT_VUS` / `CHAT_CALLS` | 1 / 3 | 채팅 가상 사용자 수(2 이하)와 **전체 호출 횟수** |
@@ -81,7 +86,7 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 | `spike` | 갑자기 몰리면 버티고, 지나가면 회복하는가 | 10 (2분) → 50 (10초 만에, 1분 유지) → 10 (1분) | 약 5분 |
 | `soak` | 오래 돌리면 새는 것이 있는가 | 10을 30분 유지 | 약 31분 |
 
-- `stress`는 "몇 번째 계단에서 p95나 에러율이 꺾였는지"를 본다. 그 계단의 인원이 한계다.
+- `stress`는 "몇 번째 계단에서 p95나 에러율이 꺾였는지"를 본다. 그 계단의 인원이 한계다. 계단 숫자는 `STEPS=10,20,40,80`처럼 직접 줄 수 있다.
 - `spike`는 되돌린 뒤 1분 동안 숫자가 평소로 돌아오는지를 본다.
 - `soak`는 k6 숫자보다 Grafana의 메모리 선이 계속 오르는지를 본다.
 - LLM을 부르는 `recommend`·`chat`·`limit`은 `PROFILE`과 상관없이 항상 횟수로만 돈다.
@@ -114,7 +119,8 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 
 - 합격 기준 숫자는 **측정 전에 잡은 값**이다. 근거가 되는 서비스 목표(SLO)가 아직 없어서, 첫 측정 뒤에 실제 숫자를 보고 고친다. 고칠 곳은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`이다.
 - 회원 가입과 비회원 토큰 발급은 봇 확인 때문에 k6로 돌릴 수 없어 케이스가 없다.
-- 결과 표 첫 줄에 시작·끝 시각(한국 시각)이 나온다. Grafana에서 같은 구간을 찾을 때 쓴다. k6는 사용자 쪽에서 재고 Grafana는 서버 쪽에서 재므로 두 숫자는 비슷하지만 같지 않다.
+- 결과 표 위에 실행 이름표(`RUN_LABEL`)와 시작·종료 시각(UTC와 한국 시각)이 나온다. `SUMMARY_FILE`을 주면 결과 파일의 `run`에도 남는다. Grafana에서 같은 구간을 찾고, DB 방식과 SQS 방식, 개선 전과 후를 나란히 놓을 때 쓴다. k6는 사용자 쪽에서 재고 Grafana는 서버 쪽에서 재므로 두 숫자는 비슷하지만 같지 않다.
+- 같은 계정을 여러 가상 사용자가 써도 된다. auth는 로그인할 때마다 토큰 계열을 새로 만들고 기존 것을 끊지 않는다. 로그아웃도 그 로그인의 계열만 끊는다(auth `TokenService`). 그래서 `login`과 `chat`을 같은 계정으로 함께 돌려도 된다. 다만 `chat`은 같은 계정으로 동시에 보내면 409가 나서 가상 사용자마다 계정이 필요하다.
 
 ## 결정 1: 시험 계정은 미리 만들어서 넘긴다
 
@@ -178,7 +184,9 @@ k6 run -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=limit -e LIMIT_MAX_PAID_CALLS
 
 ## 결과 읽기
 
-끝나면 시나리오별 표(요청 수, RPS, p95, p99, 에러율, 판정)가 나온다. 첫 줄에는 부하 모양과 시작·끝 시각이 나온다.
+끝나면 시나리오별 표(요청 수, RPS, p95, p99, 에러율, 판정)가 나온다. 표 위에는 실행 이름표, 부하 모양, 시작·종료 시각이 나온다. 표 아래 "상태 코드별"에는 401·403·404·409·429·5xx와 연결 실패가 몇 건인지 나온다(0건인 것은 빼고).
+
+- 401은 에러율에 들어간다. 토큰이 만료되어 다시 로그인한 것이면 "401을 받아 다시 로그인한 횟수"와 숫자가 같다.
 
 - 판정 기준은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`에 있다. **1차 측정 전에 잡은 값**이라 12/09 측정 뒤 고친다.
 - 추천·채팅의 기준 15초는 전체 처리 기한이다. p95 5초는 "측정 목표"라서 표의 p95 값으로 따로 비교한다.
@@ -234,6 +242,11 @@ k6 숫자는 "사용자가 느낀 것"만 알려 준다. 병목 위치(#55, docs
 | `browse` spike (2명 → 6명 → 2명, 40초) | 요청 368건, 에러 0% |
 | `stress`·`soak` | 단계가 뜻대로 만들어지는 것만 봄(`k6 inspect`). 실제로 길게 돌리지는 않음 |
 | 토큰 다시 받기 (`TOKEN_MAX_AGE_SEC=5`, 2명 25초) | 로그인이 8번 나가고 그 뒤 요청이 모두 200 |
+| 401이면 다시 로그인 (로컬 auth의 토큰 수명을 6초로 줄임) | 401 7건, 다시 로그인 7번, 흐름 성공률 100%. 401 7건은 에러율에 들어감(6%) |
+| `login`(로그아웃 포함)·`chatview`·`chat`을 같은 계정으로 동시에 | 401 없음. 로그아웃이 다른 가상 사용자의 토큰을 끊지 않음 |
+| `PROFILE=stress STEPS=10,20,40,80` | 계단이 10 → 20 → 40 → 80으로 만들어짐(`k6 inspect`) |
+| `BROWSE_WITH_LOGIN=1` | 토큰을 붙여도 작품 조회가 그대로 됨 |
+| `RUN_LABEL=db-mode` | 결과 표와 시작 줄에 이름표가 찍힘 |
 | 자동 중단 (content 주소를 죽은 포트로) | 시작 6초쯤 뒤 k6가 스스로 멈춤(종료 코드 99) |
 | 주소를 틀리게 줌 (화면 HTML이 200으로 옴) | 흐름 성공률 0%로 잡힘. 상태 코드만이 아니라 응답 내용(`data`)도 본다 |
 | `chat,recommend` 1번씩 | 채팅은 `done` 이벤트까지, 추천은 201. 접수된 호출 2건으로 셈 |

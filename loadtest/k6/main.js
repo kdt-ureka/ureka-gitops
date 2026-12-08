@@ -1,7 +1,7 @@
 // Ureka k6 부하 시나리오 (gitops#54). 실행 방법은 같은 폴더 README.md.
 //
 //   browse    작품 조회(둘러보기)  인증 없음
-//   login     로그인 → 내 정보 조회
+//   login     로그인 → 내 정보 조회 → 로그아웃
 //   chatview  채팅 화면 열기(대화 목록·메시지·남은 한도 조회)  LLM 호출 없음
 //   recommend 추천 상담(장르 기반 추천)  LLM 호출, 회원 하루 10회
 //   chat      채팅(메시지 전송, SSE)     LLM 호출, 회원 하루 30회
@@ -23,11 +23,12 @@ const ERROR_RATE_LIMIT = { browse: 0.01, login: 0.01, chatview: 0.01, recommend:
 function stagesFor(base) {
   const { load } = config;
   if (config.profile === 'stress') {
-    // 계단: 1배 → 2배 → … 각 계단은 "올리기 + 유지"
+    // 계단: 각 계단은 "올리기 + 유지". STEPS를 주면 그 숫자대로, 아니면 기준 인원의 1배 → 2배 → …
+    const targets = load.steps.length > 0 ? load.steps : Array.from({ length: load.stressSteps }, (_, i) => base * (i + 1));
     const stages = [];
-    for (let step = 1; step <= load.stressSteps; step++) {
-      stages.push({ duration: load.rampUp, target: base * step });
-      stages.push({ duration: load.stressStep, target: base * step });
+    for (const target of targets) {
+      stages.push({ duration: load.rampUp, target });
+      stages.push({ duration: load.stressStep, target });
     }
     stages.push({ duration: load.rampDown, target: 0 });
     return stages;
@@ -77,6 +78,8 @@ const catalog = {
 
 const scenarios = {};
 const thresholds = { flow_ok: ['rate>0.95'], limited_responses: ['count>=0'], llm_calls: ['count>=0'] };
+// 상태 코드별 요청 수가 결과에 나오게 한다(판정에는 쓰지 않는다).
+for (const status of api.WATCHED_STATUSES) thresholds[`http_reqs{status:${status}}`] = ['count>=0'];
 for (const name of config.enabled) {
   if (catalog[name].iterations === 0) continue; // 횟수를 0으로 주면 그 시나리오는 뺀다
   scenarios[name] = catalog[name];
@@ -103,7 +106,7 @@ export function setup() {
   const problems = config.accountProblems();
   if (problems.length > 0) exec.test.abort(problems.join(' / '));
   console.log(
-    `대상 ${config.urls.auth} | 시나리오 ${Object.keys(scenarios).join(', ')} | 크기 ${config.profile} | ` +
+    `${config.runLabel ? `[${config.runLabel}] ` : ''}대상 ${config.urls.auth} | 시나리오 ${Object.keys(scenarios).join(', ')} | 크기 ${config.profile} | ` +
       `LLM 호출 최대 ${config.plannedLlmCalls}번(상한 ${config.llm.maxCalls})` +
       (isSmoke ? '' : ` | 에러율 ${config.abort.errorRate * 100}% 넘으면 중단`),
   );
@@ -113,10 +116,11 @@ export function setup() {
 
 // 가상 사용자마다 로그인해 토큰을 들고 있는다(가상 사용자끼리는 변수를 나누지 않는다).
 // 토큰은 15분 뒤 만료되므로, 받은 지 TOKEN_MAX_AGE_SEC(기본 10분)가 지나면 다시 로그인한다.
+// 그래도 401을 받으면 authed()가 한 번만 다시 로그인해서 같은 요청을 다시 보낸다.
 let session = null;
-function ensureSession(account) {
+function ensureSession(account, force) {
   const fresh = session && (Date.now() - session.loginAt) / 1000 < config.tokenMaxAgeSec;
-  if (fresh) return session;
+  if (fresh && !force) return session;
   const { response, token } = api.login(account);
   if (!token) {
     api.flowOk.add(false);
@@ -130,6 +134,18 @@ function ensureSession(account) {
     session = { token, loginAt: Date.now(), conversationId: null, looked: false, genreIds: null, personaId: null, personaChecked: false };
   }
   return session;
+}
+
+// 토큰이 필요한 요청을 보낸다. 401이면 한 번만 다시 로그인해서 다시 보낸다.
+// call은 토큰을 받아 응답(또는 { response } 를 가진 값)을 돌려주는 함수다.
+function authed(current, account, call) {
+  let result = call(current.token);
+  const status = (result && result.response ? result.response : result).status;
+  if (status === 401) {
+    api.relogins.add(1);
+    if (ensureSession(account, true)) result = call(current.token);
+  }
+  return result;
 }
 
 // 추천·채팅 전에 내 페르소나가 있는지 본다. 없으면 CREATE_PERSONA=1일 때만 만든다(LLM 1번).
@@ -163,6 +179,11 @@ function pick(list) {
 // ---- 작품 조회: 홈 화면 → 작품 상세 → 검색 화면 ----
 // 실제 화면이 부르는 순서를 따른다(ureka-frontend features/home, features/search).
 export function browse() {
+  if (config.browseWithLogin) {
+    const current = ensureSession(config.accountForVu(exec.vu.idInTest));
+    if (!current) return;
+    api.setContentToken(current.token);
+  }
   // 1) 홈 화면: 입력 선택지, TOP 10, 첫 줄 제목 10개 검색(동시에), 제목이 맞은 작품의 상세
   let ok = check(api.catalogs(), { '입력 선택지 200': (r) => api.okData(r) });
   const top = api.topContents();
@@ -195,11 +216,15 @@ export function browse() {
   pause();
 }
 
-// ---- 로그인: 로그인 → 내 정보 조회(화면이 로그인 직후에 부른다) ----
+// ---- 로그인: 로그인 → 내 정보 조회(화면이 로그인 직후에 부른다) → 로그아웃 ----
+// 로그아웃은 이번 로그인으로 받은 토큰만 끊는다. 같은 계정을 쓰는 다른 가상 사용자의 토큰은 그대로다.
 export function loginOnly() {
   const { response, token } = api.login(config.accountForVu(exec.vu.idInTest));
   let ok = check(response, { '로그인 200': (r) => r.status === 200 });
-  if (token) ok = check(api.me(token), { '내 정보 200': (r) => api.okData(r) }) && ok;
+  if (token) {
+    ok = check(api.me(token), { '내 정보 200': (r) => api.okData(r) }) && ok;
+    ok = check(api.logout(token), { '로그아웃 204': (r) => r.status === 204 }) && ok;
+  }
   api.flowOk.add(ok);
   sleep(1);
 }
@@ -210,13 +235,14 @@ export function chatView() {
   const account = config.accountForVu(exec.vu.idInTest);
   const current = ensureSession(account);
   if (!current) return;
-  let ok = check(api.personas(current.token), { '페르소나 조회 200': (r) => api.okData(r) });
-  const list = api.conversations(current.token);
+  let ok = check(authed(current, account, (token) => api.personas(token)), { '페르소나 조회 200': (r) => api.okData(r) });
+  const list = authed(current, account, (token) => api.conversations(token));
   ok = check(list.response, { '대화 목록 200': (r) => api.okData(r) }) && ok;
   if (list.ids.length > 0) {
-    ok = check(api.conversationMessages(current.token, pick(list.ids)), { '메시지 목록 200': (r) => api.okData(r) }) && ok;
+    const conversationId = pick(list.ids);
+    ok = check(authed(current, account, (token) => api.conversationMessages(token, conversationId)), { '메시지 목록 200': (r) => api.okData(r) }) && ok;
   }
-  ok = check(api.messageQuotaResponse(current.token), { '남은 한도 200': (r) => api.okData(r) }) && ok;
+  ok = check(authed(current, account, (token) => api.messageQuotaResponse(token)), { '남은 한도 200': (r) => api.okData(r) }) && ok;
   api.flowOk.add(ok);
   pause();
 }
@@ -231,7 +257,8 @@ export function recommend() {
     api.flowOk.add(false);
     return;
   }
-  const response = api.recommend(current.token, personaId, genreIds(current));
+  const genres = genreIds(current);
+  const response = authed(current, account, (token) => api.recommend(token, personaId, genres));
   if (response.status === 429) {
     // 한도에 막힘: 고장이 아니다. limited_responses로만 센다.
     console.warn(`추천 한도에 막힘(429). 계정 ${account.loginId}`);
@@ -257,7 +284,7 @@ export function chat() {
     current.looked = true;
   }
   const text = config.chatTexts[exec.scenario.iterationInTest % config.chatTexts.length];
-  const result = api.sendChat(current.token, current.conversationId, text);
+  const result = authed(current, account, (token) => api.sendChat(token, current.conversationId, text));
   current.conversationId = result.conversationId;
   if (result.outcome === 'limited') {
     console.warn(`채팅 한도에 막힘(429). 계정 ${account.loginId}`);
@@ -325,5 +352,10 @@ export function limitCheck() {
 }
 
 export function handleSummary(data) {
-  return buildSummary(data, Object.keys(scenarios), P95_LIMIT_MS, P99_LIMIT_MS, config.profile);
+  return buildSummary(data, Object.keys(scenarios), P95_LIMIT_MS, P99_LIMIT_MS, {
+    profile: config.profile,
+    label: config.runLabel,
+    target: config.urls.auth,
+    statuses: api.WATCHED_STATUSES,
+  });
 }

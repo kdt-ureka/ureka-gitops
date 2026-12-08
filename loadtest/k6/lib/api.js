@@ -10,6 +10,10 @@ export const limitedResponses = new Counter('limited_responses'); // 429로 막�
 export const llmCalls = new Counter('llm_calls'); // 서버가 접수한 유료(LLM) 요청 수
 export const chatStreamErrors = new Counter('chat_stream_errors'); // 접수 뒤 SSE error 이벤트로 끝난 채팅
 export const flowOk = new Rate('flow_ok'); // 한 번의 흐름이 기대대로 끝난 비율
+export const relogins = new Counter('relogins_after_401'); // 401을 받아 다시 로그인한 횟수
+
+// 결과 표에 상태 코드별 요청 수를 따로 보여 줄 코드들. 0은 연결 자체가 안 된 경우다.
+export const WATCHED_STATUSES = [0, 401, 403, 404, 409, 429, 500, 502, 503, 504];
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -71,22 +75,38 @@ export function me(token) {
   });
 }
 
-// ---- content (인증 없음) ----
+// API-AUTH-008 로그아웃. 이 로그인으로 받은 토큰 계열만 끊는다(같은 계정의 다른 로그인은 그대로다). 성공은 204.
+export function logout(token) {
+  return http.post(`${urls.auth}/api/auth/v1/logout`, null, {
+    headers: bearer(token),
+    tags: { name: 'POST /auth/logout' },
+  });
+}
+
+// ---- content (기본은 인증 없음) ----
+
+// BROWSE_WITH_LOGIN=1일 때만 채운다. 가상 사용자마다 따로 가진다.
+let contentToken = null;
+export function setContentToken(token) {
+  contentToken = token;
+}
+
+function contentParams(name) {
+  const params = { tags: { name } };
+  if (contentToken) params.headers = bearer(contentToken);
+  return params;
+}
 
 export function topContents() {
-  return http.get(`${urls.content}/api/content/v1/top-contents`, { tags: { name: 'GET /content/top-contents' } });
+  return http.get(`${urls.content}/api/content/v1/top-contents`, contentParams('GET /content/top-contents'));
 }
 
 export function contentDetail(contentId) {
-  return http.get(`${urls.content}/api/content/v1/contents/${contentId}`, {
-    tags: { name: 'GET /content/contents/{id}' },
-  });
+  return http.get(`${urls.content}/api/content/v1/contents/${contentId}`, contentParams('GET /content/contents/{id}'));
 }
 
 export function similarContents(contentId) {
-  return http.get(`${urls.content}/api/content/v1/contents/${contentId}/similar`, {
-    tags: { name: 'GET /content/contents/{id}/similar' },
-  });
+  return http.get(`${urls.content}/api/content/v1/contents/${contentId}/similar`, contentParams('GET /content/contents/{id}/similar'));
 }
 
 export function search(word) {
@@ -97,15 +117,11 @@ export function search(word) {
 
 // 검색 화면: 낱말 하나로 작품·인물을 함께 찾는다(type=all).
 export function searchAll(word) {
-  return http.get(`${urls.content}/api/content/v1/search?q=${encodeURIComponent(word)}&type=all`, {
-    tags: { name: 'GET /content/search' },
-  });
+  return http.get(`${urls.content}/api/content/v1/search?q=${encodeURIComponent(word)}&type=all`, contentParams('GET /content/search'));
 }
 
 export function popularSearches() {
-  return http.get(`${urls.content}/api/content/v1/popular-searches`, {
-    tags: { name: 'GET /content/popular-searches' },
-  });
+  return http.get(`${urls.content}/api/content/v1/popular-searches`, contentParams('GET /content/popular-searches'));
 }
 
 // 홈 화면 첫 줄: 제목마다 검색을 동시에 보낸다(브라우저처럼 한 서버에 6개씩).
@@ -117,7 +133,7 @@ export function homeFeatured(titles) {
       'GET',
       `${urls.content}/api/content/v1/search?q=${encodeURIComponent(title)}&type=content`,
       null,
-      { tags: { name: 'GET /content/search (홈 제목)' } },
+      contentParams('GET /content/search (홈 제목)'),
     ]),
   );
   const normalize = (value) => String(value || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
@@ -130,7 +146,7 @@ export function homeFeatured(titles) {
 }
 
 export function catalogs() {
-  return http.get(`${urls.content}/api/content/v1/catalogs`, { tags: { name: 'GET /content/catalogs' } });
+  return http.get(`${urls.content}/api/content/v1/catalogs`, contentParams('GET /content/catalogs'));
 }
 
 // ---- chat ----
