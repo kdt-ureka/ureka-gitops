@@ -21,9 +21,15 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 
 이 PR(values)은 모드(`sqs`)·큐 주소·IRSA 역할을 **한 번에** 켠다. 병합하는 순간 dev의 chat·chat-worker가 같은 모드(`sqs`)로 다시 뜬다. Argo CD는 켜질 때 gitops `main`을 바로 배포하므로, 병합 시점이 곧 배포 시점이다.
 
-1. **Terraform PR**(큐·IRSA·허용 목록): **기동 전에** 병합한다. 기동 때 infra 단계가 큐와 역할을 만든다.
-2. **chat 이미지 PR**(chat#66 이미지, 별도 세션): **기동 전에 병합하지 않는다.** 먼저 병합하면 DB 점검·스냅샷 전에 마이그레이션 `0006`이 실행된다. 기동 뒤 점검과 스냅샷을 마친 다음 병합한다.
-3. **values PR**(이 문서와 같은 PR): 아래 **1~2단계 확인이 모두 끝난 뒤에만** 병합한다. 먼저 병합하면 기동 때부터 SQS 모드로 올라오고(큐가 없거나 이미지가 옛 버전이면 chat이 뜨지 못한다), 신규 접수 차단·0건 확인 없이 전환된다.
+| 순서 | PR | 병합 시점 | 이유 |
+|---|---|---|---|
+| 1 | Terraform PR(큐·IRSA·허용 목록) | 기동 전 | 기동 때 infra 단계가 큐와 역할을 만든다(apply는 따로) |
+| 2 | pause PR(`chore/eks-dev-chat-pause-replicas`, dev chat·chat-worker values에 `replicaCount: 0`) | 기동 전 | 기동해도 구 chat Pod가 처음부터 뜨지 않는다 |
+| 3 | chat 이미지 PR(chat#66, 별도 세션) | 기동 뒤, 스냅샷·읽기 전용 점검·접수 차단·처리 중 0 확인·구 Pod 0개 확인 뒤 | 먼저 병합하면 점검·스냅샷 전에 0006이 실행된다. 이 PR이 `replicaCount: 0`을 지워 원래 수로 되돌린다 |
+| 4 | 프런트 PR | 이미지 PR 직후 | 새 API와 맞는 클라이언트(상세는 이미지 PR 초안) |
+| 5 | values PR(이 문서와 같은 PR) | 아래 1~2단계 확인이 모두 끝난 뒤 | 먼저 병합하면 기동 때부터 SQS 모드로 올라오고(큐가 없거나 이미지가 옛 버전이면 chat이 뜨지 못한다), 접수 차단·0건 확인 없이 전환된다 |
+
+이미지 PR이 `replicaCount: 0`을 지우는 것을 놓치면 새 이미지로 올라가도 Pod가 0개로 남는다. 병합 전후에 `kubectl get pods`로 개수를 확인한다.
 
 ## 12/09 단계별 진행
 
@@ -31,7 +37,7 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 
 ### 1단계: 기동 → 스냅샷 → 점검 → 접수 차단 → 구 Pod 정리 → 이미지 병합 → DB 모드 확인 (values PR 병합 전)
 
-기동 직후 EKS에는 현재 `main`의 **옛 chat API·worker가 떠 있다.** 그대로 두고 이미지 PR을 병합하면 새 마이그레이션(0006)이 적용된 DB에서 옛 코드가 돌고, Argo CD 자동 Sync가 옛 Pod를 다시 만들 수도 있다. 그래서 이미지 병합 전에 접수를 막고 구 Pod를 정리한다.
+현재 `main`의 옛 chat API·worker가 기동 직후 떠 있으면, 이미지 PR을 병합할 때 새 마이그레이션(0006)이 적용된 DB에서 옛 코드가 돌고 Argo CD 자동 Sync가 옛 Pod를 다시 만들 수도 있다. 그래서 pause PR(`replicaCount: 0`)을 **기동 전에** 병합해 구 Pod가 처음부터 뜨지 않게 하고, 이미지 병합 전에 접수를 막고 0개임을 확인한다.
 
 1. [ ] EKS·RDS 기동. 옛 이미지가 지금 DB 상태에서 정상 기동하는지는 미확인이다(점검에는 지장 없음). [변경]
 2. [ ] **EC2 dev 영향 확인(0006 적용 전)**: EKS dev와 EC2 dev는 같은 DB를 쓴다. `0006_multi_conversations`는 `chat.conversations`에 `title` 열을 추가·필수로 만들고 (`actor_id`, `persona_id`) 유일 제약을 없앤다. EC2 dev에 chat이 떠 있지 않은지 확인하고, 있으면 0006 전에 멈춘다. 옛 코드의 EC2 dev chat이 이 변경으로 깨지는지는 chat 담당 확인 전까지 미확인이다. [읽기]
@@ -40,9 +46,9 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 4. [ ] **읽기 전용 사전 점검**(점검 자료의 SQL과 판정표): revision이 `0004_rating_eligibility` 또는 `0005_chat_outbox`, 제약·트리거 존재, 대화 수, 연결이 EKS 파드뿐. 하나라도 어긋나면 이미지 병합을 중단한다. [읽기]
 5. [ ] **EC2·EKS dev 신규 접수 차단**(B절 1단계의 스위치 등). [변경]
 6. [ ] **기존 요청 종료 확인**: 처리 중(`PROCESSING`) 요청 0건(B절 2단계 SQL의 첫 줄). 남으면 기다린다. [읽기]
-7. [ ] **구 chat API·worker 중지 + 재생성 방지**: 방법은 **정해야 함**(미결정). 후보(제안, 미검증): chat 앱(`ureka-chat-eks-dev`)의 Argo 자동 Sync를 잠시 끄고 구 Deployment 두 개를 0으로 줄인 뒤 이미지 PR을 병합 → 수동 Sync로 PreSync(마이그레이션)와 새 Pod 기동 → 자동 Sync 복구. dev 앱은 자동 Sync와 selfHeal이 켜져 있어(`argocd/eks/apps/templates/_helpers.tpl`) 자동 Sync를 끄지 않고 Deployment만 0으로 줄이면 되돌려진다. 후보 절차를 실제 Argo CD에서 해 본 적은 없다. [변경]
-8. [ ] **chat 이미지 PR 병합**: PreSync Job이 `0005_chat_outbox`·`0006_multi_conversations`를 적용한다. alembic 버전이 `0006_multi_conversations`이고 `chat.chat_outbox`·`chat.sqs_metrics`가 있다. [읽기]
-9. [ ] **새 API·worker와 클라이언트 확인**: 두 workload가 `CHAT_WORKER_MODE=db`(기본값)로 Ready, 이미지 digest가 chat#66 승격 값이고 같다. 프런트·API 클라이언트가 새 API(0006 이후 대화 생성·요청/응답 형식)와 맞는지 확인한다. [읽기]
+7. [ ] **구 chat API·worker가 0개이고 재생성되지 않는지 확인**: 기동 전에 pause PR(`replicaCount: 0`)을 병합해 두었으므로 구 Pod는 처음부터 뜨지 않는다. `kubectl get pods`로 dev chat·chat-worker가 0개이고 다시 생기지 않는 것을 확인한다. **확인하지 못하면 이미지 PR을 병합하지 않는다.** (기동 당일 확인 전까지 미확인) [읽기]
+8. [ ] **chat 이미지 PR 병합**(이 PR이 `replicaCount: 0`을 지워 원래 수로 되돌린다): PreSync Job이 `0005_chat_outbox`·`0006_multi_conversations`를 적용한다. alembic 버전이 `0006_multi_conversations`이고 `chat.chat_outbox`·`chat.sqs_metrics`가 있다. [읽기]
+9. [ ] **새 API·worker와 클라이언트 확인**: `replicaCount`가 원래 수로 돌아와 Pod가 올라왔는지 확인하고(0개로 남으면 원복 누락), 두 workload가 `CHAT_WORKER_MODE=db`(기본값)로 Ready, 이미지 digest가 chat#66 승격 값이고 같다. 프런트·API 클라이언트가 새 API(0006 이후 대화 생성·요청/응답 형식)와 맞는지 확인한다. [읽기]
 10. [ ] **제한된 DB 모드 시험**: 접수를 막은 상태에서 허용된 시험 요청만으로 기본 동작(채팅 1건 접수→결과, 기존 대화 제목, 새 대화, SSE)을 확인한다. 부하 시험은 접수 재개 범위를 정한 뒤에 한다. [읽기]
 11. [ ] 큐·DLQ·IAM 역할이 만들어졌다(A절). [읽기]
 
