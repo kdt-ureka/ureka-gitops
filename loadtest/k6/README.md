@@ -125,6 +125,26 @@ k6 run -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=limit -e LIMIT_MAX_PAID_CALLS
 - 채팅의 응답 시간은 **답변이 다 올 때까지** 걸린 시간이다(k6는 SSE를 끝까지 받은 뒤 한 번에 본다).
 - RPS는 "요청 수 ÷ 전체 실행 시간"이다. DB 방식과 SQS 방식을 비교할 때는 같은 옵션으로 각각 돌린다.
 
+## 부하 중에 서버 쪽에서 볼 곳 (EKS dev, 12/08 gitops main `4af197e` 기준)
+
+k6 숫자는 "사용자가 느낀 것"만 알려 준다. 병목 위치(#55, docs#78의 완료 기준)는 서버 쪽을 같이 봐야 쓸 수 있다. k6를 돌리는 동안 Grafana를 같은 시간 범위로 열어 둔다.
+
+| 볼 것 | 어디서 | 지금 되나 |
+|---|---|---|
+| 모든 Pod의 CPU·메모리·재시작 (auth, content, chat, chat-worker, recommend 포함) | Grafana "Ureka 서비스 상태" | 된다 (cadvisor·kube-state-metrics) |
+| auth·content 평균 응답 시간, 5xx 비율 | Grafana "Ureka 지연·비용" | 된다 (dev만 수집) |
+| chat 응답 시작 시간, 밀린 작업 수, AI 호출 수·실패율·토큰 | Grafana "Ureka 지연·비용", "Ureka LLM 사용량" | **안 된다.** EKS는 `appMetrics.chatEnabled: false`다(`environments/eks/observability/values.yaml`) |
+| recommend 앱 지표 | 없음 | 수집 설정이 없다. Pod CPU·메모리만 보인다 |
+| 서비스 로그(에러 내용) | CloudWatch Logs `/ureka/eks/app` (Fluent Bit, gitops#46) | 설정은 있다. 실제로 쌓이는지는 확인하지 않았다 |
+| 요청 추적(trace) | 없음 | Tempo 같은 것이 없다 |
+
+주의할 점:
+
+- Grafana의 응답 시간은 **평균**이다. p95는 k6 표에서 본다. chat의 시간은 "응답 시작까지"이고 SSE가 끝날 때까지가 아니다(`docs/ec2-observability.md`).
+- chat 지표가 꺼져 있어서, 채팅 길(DB 방식과 SQS 방식 비교)의 병목은 지금 설정으로는 Pod CPU·메모리와 로그로만 볼 수 있다. 비교 전에 chat 지표를 켤지 준혁님과 정한다.
+- **12/09 기동 직후 EKS dev의 chat·chat-worker는 Pod 0개다**(gitops#146, DB 점검 동안 임시). chat 이미지 승격 PR이 병합되어 원래대로 돌아오기 전에는 `chat`·`recommend`·`limit` 장면을 돌릴 수 없다. `browse`·`login`은 그 전에도 돌릴 수 있다.
+- #55 머리말에 "S9에 EKS를 켤지, EC2에서 할지 준혁님 확인 필요"가 남아 있다. 어디서 돌리는지에 따라 `BASE_URL`과 위 표가 달라진다.
+
 ## 실제 화면과 다른 점 (12/08, frontend main `c4a1e61` 기준)
 
 대본은 화면이 부르는 API를 전부 따라 하지 않는다. 숫자를 읽을 때 이 차이를 같이 본다.
