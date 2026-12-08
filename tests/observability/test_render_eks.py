@@ -124,12 +124,6 @@ class EksObservability(unittest.TestCase):
             self.assertEqual(refs, [{'name': f'ureka-{service}-metrics', 'key': TOKEN_TOOL.APP_KEY}])
             self.assertIn((TOKEN_TOOL.APP_NS, f'ureka-{service}-metrics'), TOKEN_TOOL.TARGETS)
 
-    def test_images_and_resources_match_ec2(self):
-        # 같은 승인 이미지·자원 예산(250m·1024Mi)을 쓴다. 한쪽만 올리면 여기서 걸린다.
-        self.assertEqual(load(VALUES)['components'], load(EC2_VALUES)['components'])
-        self.assertTrue(load(VALUES)['appMetrics']['enabled'])
-        self.assertFalse(load(VALUES)['appMetrics']['chatEnabled'])
-
     def test_alertmanager_sends_to_discord_with_secret_outside_git(self):
         values = {**load(f'{CHART}/values.yaml')['alertmanager'], **load(VALUES)['alertmanager']}
         self.assertTrue(values['enabled'])
@@ -140,6 +134,7 @@ class EksObservability(unittest.TestCase):
         self.assertEqual(container['image'], f"prom/alertmanager:{values['tag']}@{values['digest']}")
         self.assertEqual(container['securityContext']['readOnlyRootFilesystem'], True)
         self.assertEqual(spec['automountServiceAccountToken'], False)
+        self.assertIn('--cluster.listen-address=', container['args'])  # 복제본 하나라 gossip 포트를 열지 않는다.
         # 웹훅 주소는 Git·차트에 없다. 사람이 만든 Secret을 파일로 읽는다(Secret이 없으면 이 Pod만 대기한다).
         webhook = next(v for v in spec['volumes'] if v['name'] == 'webhook')
         self.assertEqual(webhook['secret']['secretName'], values['discordSecret'])
@@ -150,6 +145,7 @@ class EksObservability(unittest.TestCase):
         (discord,) = config['receivers'][0]['discord_configs']
         self.assertEqual(discord['webhook_url_file'], '/etc/alertmanager/secrets/webhook_url')
         self.assertNotIn('webhook_url', discord)  # 주소를 설정 파일에 직접 쓰지 않는다.
+        self.assertIn('or .Annotations.summary .Labels.alertname', discord['message'])  # 요약이 없는 알림도 이름은 보인다.
         # Prometheus는 이 Alertmanager로 알림을 보낸다. 들어오는 연결은 Prometheus만 허용한다.
         prom = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
         alerting = yaml.safe_load(prom['data']['prometheus.yml'])['alerting']['alertmanagers']
@@ -159,6 +155,15 @@ class EksObservability(unittest.TestCase):
         self.assertEqual(rule['from'], [{'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'obs-prometheus'}}}])
         self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': values['port']}])
 
+    def test_ci_installs_the_amtool_that_matches_the_alertmanager_image_tag(self):
+        # CI의 amtool 버전이 배포할 Alertmanager 이미지 태그와 어긋나면 다른 버전 기준으로 설정을 검사하게 된다.
+        tag = load(f'{CHART}/values.yaml')['alertmanager']['tag']
+        workflow = (ROOT / '.github/workflows/helm.yml').read_text()
+        version = tag.lstrip('v')
+        self.assertIn(f'alertmanager/releases/download/{tag}/alertmanager-{version}.linux-amd64.tar.gz', workflow)
+        self.assertRegex(workflow, r'echo "[0-9a-f]{64}  \$RUNNER_TEMP/alertmanager\.tar\.gz" \| sha256sum -c -')
+        self.assertIn(f'AMTOOL=$RUNNER_TEMP/alertmanager-{version}.linux-amd64/amtool', workflow)
+
     def test_alertmanager_is_off_by_default(self):
         # EC2 값은 Alertmanager를 켜지 않는다. 켜지 않은 환경의 렌더에는 아무것도 생기지 않는다.
         out = subprocess.check_output(['helm', 'template', 'ureka-observability', CHART, '-n', 'observability', '-f', EC2_VALUES], cwd=ROOT, text=True)
@@ -166,6 +171,12 @@ class EksObservability(unittest.TestCase):
         self.assertFalse([n for n in names if 'alertmanager' in n])
         prom = next(d for d in yaml.safe_load_all(out) if d and d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'obs-prometheus')
         self.assertNotIn('alerting', yaml.safe_load(prom['data']['prometheus.yml']))
+
+    def test_images_and_resources_match_ec2(self):
+        # 같은 승인 이미지·자원 예산(250m·1024Mi)을 쓴다. 한쪽만 올리면 여기서 걸린다.
+        self.assertEqual(load(VALUES)['components'], load(EC2_VALUES)['components'])
+        self.assertTrue(load(VALUES)['appMetrics']['enabled'])
+        self.assertFalse(load(VALUES)['appMetrics']['chatEnabled'])
 
 if __name__ == '__main__':
     unittest.main()

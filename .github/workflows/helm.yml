@@ -84,5 +84,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/obs-venv/bin" >> "$GITHUB_PATH"
           echo "PROMTOOL=$RUNNER_TEMP/prometheus-3.16.0.linux-amd64/promtool" >> "$GITHUB_ENV"
+          # Alertmanager 설정 검사용 amtool. 버전은 environments/eks/observability/values.yaml·차트의 alertmanager.tag(v0.28.1)와 같아야 한다(시험이 대조한다).
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 180 \
+            https://github.com/prometheus/alertmanager/releases/download/v0.28.1/alertmanager-0.28.1.linux-amd64.tar.gz \
+            -o "$RUNNER_TEMP/alertmanager.tar.gz"
+          echo "5ac7ab5e4b8ee5ce4d8fb0988f9cb275efcc3f181b4b408179fafee121693311  $RUNNER_TEMP/alertmanager.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/alertmanager.tar.gz" -C "$RUNNER_TEMP"
+          echo "AMTOOL=$RUNNER_TEMP/alertmanager-0.28.1.linux-amd64/amtool" >> "$GITHUB_ENV"
       - name: Validate rendering, access boundaries, PromQL and alert transitions
         run: bash scripts/check-observability.sh

@@ -20,7 +20,7 @@ receivers:
         title: '[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}'
         message: |-
           {{ range .Alerts -}}
-          • {{ .Annotations.summary }}
+          • {{ or .Annotations.summary .Labels.alertname }}
             {{ with .Labels.namespace }}namespace={{ . }} {{ end }}{{ with .Labels.deployment }}deployment={{ . }} {{ end }}{{ with .Labels.pod }}pod={{ . }} {{ end }}{{ with .Labels.application }}app={{ . }} {{ end }}
           {{ with .Annotations.runbook_url }}  <{{ . }}>
           {{ end }}

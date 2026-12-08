@@ -51,6 +51,8 @@ spec:
             - --config.file=/etc/alertmanager/alertmanager.yml
             - --storage.path=/data
             - --web.listen-address=:{{ $am.port }}
+            # 복제본이 하나라 HA gossip(9094)이 필요 없다. 끄면 열리지 않는 포트에 대기하지 않는다.
+            - --cluster.listen-address=
           ports:
             - {name: http, containerPort: {{ $am.port }}}
           resources:
