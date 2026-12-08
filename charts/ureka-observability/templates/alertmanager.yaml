@@ -1,0 +1,100 @@
+{{- if .Values.alertmanager.enabled }}
+{{- $am := .Values.alertmanager }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $am.digest) }}
+{{- fail "alertmanager.digest requires an approved sha256 digest" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: obs-alertmanager
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: obs-alertmanager}
+data:
+  alertmanager.yml: |
+    {{- .Files.Get "files/alertmanager.yml" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: obs-alertmanager
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app.kubernetes.io/name: obs-alertmanager}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ .Files.Get "files/alertmanager.yml" | sha256sum }}
+      labels: {app.kubernetes.io/name: obs-alertmanager}
+    spec:
+      serviceAccountName: obs-alertmanager
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $am.uid }}
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alertmanager
+          image: '{{ $am.repository }}:{{ $am.tag }}@{{ $am.digest }}'
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/data
+            - --web.listen-address=:{{ $am.port }}
+            # 복제본이 하나라 HA gossip(9094)이 필요 없다. 끄면 열리지 않는 포트에 대기하지 않는다.
+            - --cluster.listen-address=
+          ports:
+            - {name: http, containerPort: {{ $am.port }}}
+          resources:
+            {{- toYaml $am.resources | nindent 12 }}
+          startupProbe: {httpGet: {path: /-/ready, port: http}, periodSeconds: 5, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /-/ready, port: http}}
+          livenessProbe: {httpGet: {path: /-/healthy, port: http}, failureThreshold: 6}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alertmanager, readOnly: true}
+            - {name: webhook, mountPath: /etc/alertmanager/secrets, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: config
+          configMap: {name: obs-alertmanager}
+        - name: webhook
+          secret:
+            secretName: {{ $am.discordSecret }}
+            defaultMode: 0440
+            items:
+              - {key: webhook_url, path: webhook_url}
+        - name: data
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: obs-alertmanager
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: obs-alertmanager}
+  ports:
+    - {name: http, port: {{ $am.port }}, targetPort: http}
+---
+# 기본 거부(obs-default-deny-ingress) 아래에서 Prometheus만 Alertmanager로 들어올 수 있다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: obs-prometheus-to-alertmanager}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: obs-alertmanager}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: obs-prometheus}}
+      ports: [{protocol: TCP, port: {{ $am.port }}}]
+{{- end }}
