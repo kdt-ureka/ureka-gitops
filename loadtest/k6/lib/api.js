@@ -173,14 +173,13 @@ export function sendChat(token, conversationId, text) {
   const nextConversationId = accepted && accepted.data ? accepted.data.conversationId : conversationId;
   if (events.some((event) => event.name === 'done')) return { response, outcome: 'done', conversationId: nextConversationId };
   const failed = events.find((event) => event.name === 'error');
-  chatStreamErrors.add(1, { code: failed && failed.data ? String(failed.data.code) : 'NO_END_EVENT' });
-  return { response, outcome: 'error', conversationId: nextConversationId };
+  const code = failed && failed.data ? String(failed.data.code) : 'NO_END_EVENT';
+  chatStreamErrors.add(1, { code });
+  return { response, outcome: 'error', code, conversationId: nextConversationId };
 }
 
-// 추천에 넣을 값(페르소나 1개, 같은 작품 종류의 장르 3개)을 서버에서 읽는다.
-export function recommendInputs(token) {
-  const personaBody = body(personas(token));
-  const system = personaBody && personaBody.data ? personaBody.data.systemPersonas : [];
+// 입력 선택지에서 같은 작품 종류의 장르 3개를 고른다(추천·페르소나 만들기에 쓴다).
+export function pickGenreIds() {
   const catalogBody = body(catalogs());
   const genres = catalogBody && catalogBody.data ? catalogBody.data.genres : [];
   const byType = {};
@@ -188,7 +187,26 @@ export function recommendInputs(token) {
     (byType[genre.contentTypeId] = byType[genre.contentTypeId] || []).push(genre.id);
   }
   const group = Object.values(byType).find((ids) => ids.length >= 3) || [];
-  return { personaId: system.length > 0 ? system[0].personaId : '', genreIds: group.slice(0, 3) };
+  return group.slice(0, 3);
+}
+
+// 내 페르소나 ID. 없으면 null. 추천·채팅은 이것이 있어야 접수된다.
+export function myPersonaId(token) {
+  const parsed = body(personas(token));
+  const custom = parsed && parsed.data ? parsed.data.customPersona : null;
+  return custom ? custom.personaId : null;
+}
+
+// API-CHAT-005 페르소나 만들기. LLM을 부른다. 계정당 한 번이면 된다.
+export function createPersona(token, genreIds) {
+  const response = http.post(`${urls.chat}/api/chat/v1/personas`, JSON.stringify({ genreIds }), {
+    headers: bearer(token, Object.assign({ 'Idempotency-Key': uuid() }, JSON_HEADERS)),
+    tags: { name: 'POST /chat/personas' },
+    timeout: llm.chatTimeout,
+  });
+  if (response.status === 201) llmCalls.add(1, { api: 'persona' });
+  const parsed = response.status === 201 ? body(response) : null;
+  return { response, personaId: parsed && parsed.data ? parsed.data.persona.personaId : null };
 }
 
 export { body };

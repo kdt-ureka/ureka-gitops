@@ -51,6 +51,7 @@ k6 run -e BASE_URL=https://<dev 주소> -e ACCOUNTS_FILE=accounts.json -e SCENAR
 | `CHAT_VUS` / `CHAT_CALLS` | 1 / 3 | 채팅 가상 사용자 수(2 이하)와 **전체 호출 횟수** |
 | `RECOMMEND_VUS` / `RECOMMEND_CALLS` | 1 / 3 | 추천 가상 사용자 수와 **전체 호출 횟수** |
 | `LLM_MAX_CALLS` | 20 | 한 번 실행에서 허용하는 LLM 호출 수. 계획한 합이 넘으면 **시작하지 않는다** |
+| `CREATE_PERSONA` | 꺼짐 | `1`이면 페르소나가 없는 계정에 만들어 준다. 계정당 LLM 1번, 상한에 포함 |
 | `LIMIT_TARGET` | `recommend` | 한도 확인 대상. `recommend`(10회) 또는 `chat`(30회) |
 | `LIMIT_MAX_PAID_CALLS` | 0 | 한도 확인이 한도를 채우려고 써도 되는 유료 호출 수 |
 | `SUMMARY_FILE` | 없음 | 전체 결과를 남길 JSON 파일 |
@@ -63,13 +64,35 @@ k6 run -e BASE_URL=https://<dev 주소> -e ACCOUNTS_FILE=accounts.json -e SCENAR
 - `"use": "limit"` 계정은 `limit` 시나리오만 쓴다. 정상 부하 계정과 섞이지 않는다.
 - 가상 사용자는 계정을 번갈아 쓴다. `chat`은 같은 계정으로 동시에 보내면 409가 나서 **가상 사용자마다 계정 1개**가 필요하다.
 - 한도는 회원당 하루 채팅 30회, 장르 추천 10회(KST 자정에 초기화). 계정 1개로 하루에 그만큼만 돌 수 있다.
-- 로컬: `local-test-accounts.example.sql`로 계정을 넣는다(**로컬 전용**, 파일 맨 위에 실행 방법).
-- EKS dev: SQL을 쓰지 않는다. 화면에서 가입한 계정을 `accounts.json`에 적는다.
+- **추천·채팅은 계정에 페르소나가 있어야 한다.** 없으면 채팅은 404, 추천은 400이 난다. 스크립트가 먼저 확인하고, 없으면 어느 계정인지 알려 주고 그 계정은 부르지 않는다.
+- EKS dev: SQL을 쓰지 않는다. 화면에서 가입하고 추천 설정(페르소나 만들기)까지 끝낸 계정을 `accounts.json`에 적는다. 또는 `CREATE_PERSONA=1`로 k6가 만들게 한다(계정당 LLM 1번).
+
+### 로컬에서 준비하기 (로컬 전용)
+
+`ureka-local` 도커를 띄운 뒤, 이 순서로 한다. 각 파일 맨 위에 명령이 있다.
+
+1. `local-test-accounts.example.sql` → 계정 6개(`k6user01`~`05`, `k6limit01`)
+2. `local-test-personas.example.sql` → 그 계정들의 페르소나. 로컬은 AI가 꺼져 있어 API로는 만들 수 없다(503 `AI_UNAVAILABLE`)
+3. `accounts.example.json`을 `accounts.json`으로 복사하고 1번에서 준 비밀번호를 적는다
+
+12/08 기준 `ureka-local`의 compose에는 chat의 `RECOMMEND_COMPLETION_RESERVE_SECONDS`가 없다. 이 값이 없으면 chat `/readyz`가 503이고 추천이 503 `COMMON_SERVICE_UNAVAILABLE`로 실패한다. `ureka-local`이 고쳐지기 전까지는 덮어쓰기 파일로 값을 준다:
+
+```bash
+cat > /tmp/k6-override.yml <<'EOF'
+services:
+  ureka-chat:
+    environment: { RECOMMEND_COMPLETION_RESERVE_SECONDS: "2" }
+  chat-worker:
+    environment: { RECOMMEND_COMPLETION_RESERVE_SECONDS: "2" }
+EOF
+docker compose -f compose.yml -f /tmp/k6-override.yml up -d ureka-chat chat-worker
+```
 
 ## 결정 2: LLM 비용은 "횟수"로 막는다
 
 추천 1번·채팅 1번은 LLM 호출 1번이다. 보통 부하 시험처럼 "2분 동안 계속"으로 돌리면 몇 번 불릴지 알 수 없다. 그래서:
 
+0. 호출 1번의 종류는 셋이다: 추천, 채팅, 페르소나 만들기.
 1. **기본 실행은 LLM을 부르지 않는다.** `SCENARIOS`에 `recommend`·`chat`·`limit`을 직접 적어야 돈다.
 2. **시간이 아니라 횟수로 돈다.** `CHAT_CALLS=3`이면 가상 사용자가 몇 명이든 합쳐서 딱 3번이다(k6 `shared-iterations`).
 3. **실행 전체 상한이 있다.** 계획한 호출 수의 합이 `LLM_MAX_CALLS`(기본 20)를 넘으면 요청을 하나도 보내지 않고 멈춘다. 더 필요하면 비용을 확인하고 숫자를 직접 올린다.
@@ -99,7 +122,23 @@ k6 run -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=limit -e LIMIT_MAX_PAID_CALLS
 - 채팅의 응답 시간은 **답변이 다 올 때까지** 걸린 시간이다(k6는 SSE를 끝까지 받은 뒤 한 번에 본다).
 - RPS는 "요청 수 ÷ 전체 실행 시간"이다. DB 방식과 SQS 방식을 비교할 때는 같은 옵션으로 각각 돌린다.
 
-## 아직 확인하지 못한 것
+## 확인한 것과 못 한 것 (12/08, 로컬 도커, k6 v2.4.0)
 
-- 12/08 기준, 이 맥에 k6가 없어 **실제 서버를 상대로 돌려 보지 못했다.** 문법 확인(`node --check`)만 했다. 첫 실행은 로컬 도커에서 `smoke`로 한다.
-- `local-test-accounts.example.sql`도 실행해 보지 못했다. auth 표 구조(V1~V7)를 읽고 썼다.
+확인함:
+
+| 실행 | 결과 |
+|---|---|
+| `browse,login` smoke | 요청 15건, 에러 0%, 끝까지 돎 |
+| `browse,login` load (5명+2명, 30초) | 요청 139건, 에러 0% |
+| `chat,recommend` 2번씩 | 채팅은 `done` 이벤트까지, 추천은 201. 접수된 호출 4건으로 셈 |
+| `limit` 허락 0번 | 유료 호출 없이 멈춤 |
+| `limit` 10번 허락 | 10번 접수 뒤 11번째가 429. 에러율 0%, 한도에 막힌 응답 1건 |
+| `CHAT_CALLS=50` | 상한 20을 넘어 시작하지 않음 |
+| 계정·페르소나 SQL | 둘 다 실행됨. 넣은 계정으로 로그인·한도 조회·추천·채팅이 됨 |
+
+못 함:
+
+- **실제 AI로는 돌려 보지 않았다.** 로컬은 AI가 꺼져 있어 가짜 응답이다. 그래서 응답 시간 숫자는 의미가 없고, 실제 AI의 실패(시간 초과 등)가 어떻게 세어지는지는 12/09 EKS dev에서 처음 본다.
+- `CREATE_PERSONA=1`의 성공 경로(로컬은 AI가 꺼져 있어 503).
+- 페르소나가 없을 때의 실패는 확인했다(채팅 404, 추천 400).
+- EKS dev 주소로는 돌려 보지 않았다.

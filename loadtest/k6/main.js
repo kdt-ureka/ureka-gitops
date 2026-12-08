@@ -86,8 +86,28 @@ function ensureSession(account) {
     console.error(`로그인 실패 ${response.status} ${api.errorCode(response)} (계정 ${account.loginId})`);
     return null;
   }
-  session = { token, conversationId: null, looked: false, inputs: null };
+  session = { token, conversationId: null, looked: false, genreIds: null, personaId: null, personaChecked: false };
   return session;
+}
+
+// 추천·채팅 전에 내 페르소나가 있는지 본다. 없으면 CREATE_PERSONA=1일 때만 만든다(LLM 1번).
+function ensurePersona(current, loginId) {
+  if (current.personaChecked) return current.personaId;
+  current.personaChecked = true;
+  current.personaId = api.myPersonaId(current.token);
+  if (!current.personaId && config.createPersona) {
+    const made = api.createPersona(current.token, genreIds(current));
+    current.personaId = made.personaId;
+    if (!made.personaId) console.error(`페르소나 만들기 실패 ${made.response.status} ${api.errorCode(made.response)} (계정 ${loginId})`);
+  } else if (!current.personaId) {
+    console.error(`계정 ${loginId}에 페르소나가 없다. 화면에서 추천 설정을 끝내거나 CREATE_PERSONA=1을 준다(LLM 1번).`);
+  }
+  return current.personaId;
+}
+
+function genreIds(current) {
+  if (!current.genreIds) current.genreIds = config.fixedGenreIds.length >= 3 ? config.fixedGenreIds : api.pickGenreIds();
+  return current.genreIds;
 }
 
 function pause() {
@@ -120,25 +140,20 @@ export function loginOnly() {
   sleep(1);
 }
 
-// ---- 추천 상담: 로그인 → 페르소나·장르 고르기 → 장르 기반 추천 ----
+// ---- 추천 상담: 로그인 → 내 페르소나 확인 → 장르 고르기 → 장르 기반 추천 ----
 export function recommend() {
-  const current = ensureSession(config.accountForVu(exec.vu.idInTest));
+  const account = config.accountForVu(exec.vu.idInTest);
+  const current = ensureSession(account);
   if (!current) return;
-  if (!current.inputs) {
-    current.inputs = {
-      personaId: config.fixedPersonaId,
-      genreIds: config.fixedGenreIds,
-    };
-    if (!current.inputs.personaId || current.inputs.genreIds.length < 3) {
-      const read = api.recommendInputs(current.token);
-      current.inputs.personaId = current.inputs.personaId || read.personaId;
-      if (current.inputs.genreIds.length < 3) current.inputs.genreIds = read.genreIds;
-    }
+  const personaId = ensurePersona(current, account.loginId);
+  if (!personaId) {
+    api.flowOk.add(false);
+    return;
   }
-  const response = api.recommend(current.token, current.inputs.personaId, current.inputs.genreIds);
+  const response = api.recommend(current.token, personaId, genreIds(current));
   if (response.status === 429) {
     // 한도에 막힘: 고장이 아니다. limited_responses로만 센다.
-    console.warn(`추천 한도에 막힘(429). 계정 ${config.accountForVu(exec.vu.idInTest).loginId}`);
+    console.warn(`추천 한도에 막힘(429). 계정 ${account.loginId}`);
   } else {
     const ok = check(response, { '추천 201': (r) => r.status === 201 });
     if (!ok) console.error(`추천 실패 ${response.status} ${api.errorCode(response)}`);
@@ -147,10 +162,15 @@ export function recommend() {
   pause();
 }
 
-// ---- 채팅: 로그인 → (있으면 최근 대화 이어 쓰기) → 메시지 전송, 답이 끝날 때까지 기다림 ----
+// ---- 채팅: 로그인 → 내 페르소나 확인 → (있으면 최근 대화 이어 쓰기) → 메시지 전송, 답이 끝날 때까지 기다림 ----
 export function chat() {
-  const current = ensureSession(config.accountForVu(exec.vu.idInTest));
+  const account = config.accountForVu(exec.vu.idInTest);
+  const current = ensureSession(account);
   if (!current) return;
+  if (!ensurePersona(current, account.loginId)) {
+    api.flowOk.add(false);
+    return;
+  }
   if (!current.looked) {
     current.conversationId = api.latestConversationId(current.token);
     current.looked = true;
@@ -159,10 +179,10 @@ export function chat() {
   const result = api.sendChat(current.token, current.conversationId, text);
   current.conversationId = result.conversationId;
   if (result.outcome === 'limited') {
-    console.warn(`채팅 한도에 막힘(429). 계정 ${config.accountForVu(exec.vu.idInTest).loginId}`);
+    console.warn(`채팅 한도에 막힘(429). 계정 ${account.loginId}`);
   } else {
     const ok = check(result, { '채팅 답변 완료(done)': (r) => r.outcome === 'done' });
-    if (!ok) console.error(`채팅 실패 ${result.response.status} ${result.outcome} ${api.errorCode(result.response)}`);
+    if (!ok) console.error(`채팅 실패 ${result.response.status} ${result.outcome} ${result.code || api.errorCode(result.response)}`);
     api.flowOk.add(ok);
   }
   pause();
@@ -193,7 +213,12 @@ export function limitCheck() {
     );
     return;
   }
-  const inputs = config.limitTarget === 'recommend' ? api.recommendInputs(token) : null;
+  const current = { token, genreIds: null, personaId: null, personaChecked: false };
+  const personaId = ensurePersona(current, account.loginId);
+  if (!personaId) {
+    api.flowOk.add(false);
+    return;
+  }
   let conversationId = config.limitTarget === 'chat' ? api.latestConversationId(token) : null;
   let lastStatus = 0;
   let lastCode = '';
@@ -205,7 +230,7 @@ export function limitCheck() {
       conversationId = result.conversationId;
       response = result.response;
     } else {
-      response = api.recommend(token, inputs.personaId, inputs.genreIds);
+      response = api.recommend(token, personaId, genreIds(current));
     }
     lastStatus = response.status;
     lastCode = api.errorCode(response);

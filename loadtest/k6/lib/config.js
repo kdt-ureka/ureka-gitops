@@ -70,10 +70,20 @@ export const llm = {
 export const limitTarget = env.LIMIT_TARGET || 'recommend';
 if (!['recommend', 'chat'].includes(limitTarget)) throw new Error(`LIMIT_TARGET은 recommend 또는 chat: ${limitTarget}`);
 
+// 추천·채팅은 회원에게 자기 페르소나가 있어야 한다. 페르소나 만들기(API-CHAT-005)도 LLM을 1번 부른다.
+// 기본은 만들지 않고 "없다"고 알려 준다. CREATE_PERSONA=1이면 없는 계정만 만들고, 그 횟수도 상한에 넣는다.
+export const createPersona = env.CREATE_PERSONA === '1';
+function personaCalls(name, vus) {
+  return enabled.includes(name) && createPersona ? vus : 0;
+}
+
 export const plannedLlmCalls =
   (enabled.includes('chat') ? llm.chatCalls : 0) +
   (enabled.includes('recommend') ? llm.recommendCalls : 0) +
-  (enabled.includes('limit') ? llm.limitMaxPaidCalls : 0);
+  (enabled.includes('limit') ? llm.limitMaxPaidCalls : 0) +
+  personaCalls('chat', llm.chatVus) +
+  personaCalls('recommend', llm.recommendVus) +
+  personaCalls('limit', 1);
 if (plannedLlmCalls > llm.maxCalls) {
   throw new Error(
     `이번 실행의 LLM 호출 수(${plannedLlmCalls})가 상한 LLM_MAX_CALLS(${llm.maxCalls})를 넘는다. ` +
@@ -141,6 +151,5 @@ export const chatTexts = [
   '가볍게 웃을 수 있는 코미디 알려줘',
 ];
 
-// 추천에 쓸 값. 비워 두면 서버에서 읽어 온다(페르소나 목록, 입력 선택지).
-export const fixedPersonaId = env.PERSONA_ID || '';
+// 추천에 쓸 장르. 비워 두면 서버의 입력 선택지에서 3개를 읽어 온다.
 export const fixedGenreIds = (env.GENRE_IDS || '').split(',').map((id) => id.trim()).filter((id) => id !== '');
