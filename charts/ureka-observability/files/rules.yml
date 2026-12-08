@@ -56,3 +56,58 @@ groups:
         annotations:
           summary: '전체 노드 기준 메모리 예약률이 10분간 85% 초과'
           runbook_url: 'https://github.com/kdt-ureka/ureka-docs/blob/1f212322e6f76aecfe9f3cb2078b249e66e882fd/guides/initial-alert-playbooks.md#node-health'
+  # 서비스 단위 알림. 초기 기준값이며 12/09 baseline 뒤에 조정한다.
+  - name: ureka-service
+    rules:
+      - alert: ServiceHigh5xxRate
+        expr: |
+          sum by(application) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+            / sum by(application) (rate(http_server_requests_seconds_count[5m])) > 0.05
+          and sum by(application) (rate(http_server_requests_seconds_count[5m])) > 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: '서비스 5xx 응답 비율이 5분간 5% 초과 (요청이 초당 0.1건 넘을 때만)'
+      - alert: ServiceLatencyHigh
+        expr: |
+          sum by(application) (rate(http_server_requests_seconds_sum[5m]))
+            / sum by(application) (rate(http_server_requests_seconds_count[5m])) > 1
+          and sum by(application) (rate(http_server_requests_seconds_count[5m])) > 0.1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '서비스 평균 응답 시간이 10분간 1초 초과 (히스토그램 지표가 없어 평균 기준)'
+      - alert: DeploymentReplicasUnavailable
+        expr: kube_deployment_status_replicas_available < kube_deployment_spec_replicas
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Deployment의 준비된 Pod 수가 목표보다 5분간 적음'
+      - alert: DeploymentNoAvailableReplicas
+        expr: kube_deployment_status_replicas_available == 0 and kube_deployment_spec_replicas > 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Deployment의 준비된 Pod가 2분간 0개'
+      # chat 지표는 EKS에서 아직 수집하지 않는다(appMetrics.chatEnabled=false). 수집이 켜지기 전에는 울리지 않는다.
+      - alert: ChatWorkerBacklogHigh
+        expr: max(chat_worker_backlog) > 20
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: '처리 대기 중인 채팅 작업이 5분간 20건 초과'
+      - alert: ChatFailedJobsIncreasing
+        expr: increase(chat_failed_jobs[15m]) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: '최근 15분 사이 실패한 채팅 작업 발생'
+      - alert: LlmCallFailureRateHigh
+        expr: |
+          sum(increase(ohp_llm_calls_total{outcome="failure"}[15m]))
+            / sum(increase(ohp_llm_calls_total[15m])) > 0.3
+          and sum(increase(ohp_llm_calls_total[15m])) >= 5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: '최근 15분 AI 호출 실패율이 30% 초과 (호출 5건 이상일 때만)'
