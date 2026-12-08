@@ -84,7 +84,7 @@ spec:
           {{- else }}
           # 흐름 목록([a,b])에서는 쉼표가 항목을 나눈다. 값 하나로 넘기려고 블록 목록과 따옴표를 쓴다.
           args:
-            - '--resources=pods,nodes'
+            - '--resources=pods,nodes,deployments'
           readinessProbe: {httpGet: {path: /healthz, port: http}}
           livenessProbe: {httpGet: {path: /healthz, port: http}, failureThreshold: 6}
           {{- end }}

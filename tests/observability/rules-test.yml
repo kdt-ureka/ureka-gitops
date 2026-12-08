@@ -97,3 +97,146 @@ tests:
             exp_annotations:
               summary: 'Job이 아닌 Pod가 5분간 준비되지 않음'
               runbook_url: 'https://github.com/kdt-ureka/ureka-docs/blob/1f212322e6f76aecfe9f3cb2078b249e66e882fd/guides/initial-alert-playbooks.md#pod-crash'
+  # --- 서비스 알림 (ureka-service 그룹) ---
+  # auth는 요청이 많고 5xx가 20%라 울린다. content는 5xx가 100%여도 요청이 초당 0.05건뿐이라 조용해야 한다.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="auth",status="200"}'
+        values: '0+48x20'
+      - series: 'http_server_requests_seconds_count{application="auth",status="500"}'
+        values: '0+12x20'
+      - series: 'http_server_requests_seconds_count{application="content",status="500"}'
+        values: '0+3x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ServiceHigh5xxRate
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ServiceHigh5xxRate
+        exp_alerts:
+          - exp_labels: {application: auth, severity: warning}
+            exp_annotations:
+              summary: '서비스 5xx 응답 비율이 5분간 5% 초과 (요청이 초당 0.1건 넘을 때만)'
+  # auth 평균 1.5초(울림), content 평균 0.5초(조용).
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="auth",status="200"}'
+        values: '0+60x25'
+      - series: 'http_server_requests_seconds_sum{application="auth",status="200"}'
+        values: '0+90x25'
+      - series: 'http_server_requests_seconds_count{application="content",status="200"}'
+        values: '0+60x25'
+      - series: 'http_server_requests_seconds_sum{application="content",status="200"}'
+        values: '0+30x25'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ServiceLatencyHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ServiceLatencyHigh
+        exp_alerts:
+          - exp_labels: {application: auth, severity: warning}
+            exp_annotations:
+              summary: '서비스 평균 응답 시간이 10분간 1초 초과 (히스토그램 지표가 없어 평균 기준)'
+  # content는 목표 2개인데 0개(둘 다 울림), auth는 정상, chat은 의도적으로 0개(replicaCount 0)라 조용해야 한다.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="dev",deployment="content"}'
+        values: '2x10'
+      - series: 'kube_deployment_status_replicas_available{namespace="dev",deployment="content"}'
+        values: '0x10'
+      - series: 'kube_deployment_spec_replicas{namespace="dev",deployment="auth"}'
+        values: '2x10'
+      - series: 'kube_deployment_status_replicas_available{namespace="dev",deployment="auth"}'
+        values: '2x10'
+      - series: 'kube_deployment_spec_replicas{namespace="dev",deployment="chat"}'
+        values: '0x10'
+      - series: 'kube_deployment_status_replicas_available{namespace="dev",deployment="chat"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DeploymentNoAvailableReplicas
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DeploymentNoAvailableReplicas
+        exp_alerts:
+          - exp_labels: {namespace: dev, deployment: content, severity: critical}
+            exp_annotations:
+              summary: 'Deployment의 준비된 Pod가 2분간 0개'
+      - eval_time: 7m
+        alertname: DeploymentReplicasUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, deployment: content, severity: warning}
+            exp_annotations:
+              summary: 'Deployment의 준비된 Pod 수가 목표보다 5분간 적음'
+  # 목표 3개 중 2개만 준비된 경우: 부분 부족 알림만 울리고 전체 중단 알림은 조용하다.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="dev",deployment="recommend"}'
+        values: '3x10'
+      - series: 'kube_deployment_status_replicas_available{namespace="dev",deployment="recommend"}'
+        values: '2x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DeploymentReplicasUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, deployment: recommend, severity: warning}
+            exp_annotations:
+              summary: 'Deployment의 준비된 Pod 수가 목표보다 5분간 적음'
+      - eval_time: 8m
+        alertname: DeploymentNoAvailableReplicas
+        exp_alerts: []
+  # chat 대기열(수집이 켜진 뒤에 의미가 있다). replica 두 개가 같은 값을 내보내도 알림은 하나다.
+  - interval: 1m
+    input_series:
+      - series: 'chat_worker_backlog{job="ureka-chat",instance="a"}'
+        values: '5 5 5 30x12'
+      - series: 'chat_worker_backlog{job="ureka-chat",instance="b"}'
+        values: '5 5 5 30x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ChatWorkerBacklogHigh
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ChatWorkerBacklogHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: '처리 대기 중인 채팅 작업이 5분간 20건 초과'
+  # AI 호출 실패율: chat replica 두 개가 같은 DB 누계를 내보낸다. 고유 호출 3건(실패 2·성공 1)을 두 번 더해
+  # 6건으로 세면 최소 5건 가드가 뚫린다. replica 중복을 한 번만 세므로 조용해야 한다.
+  - interval: 1m
+    input_series:
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="a"}'
+        values: '0 1 2 2 2 2 2 2 2 2 2 2 2 2'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="b"}'
+        values: '0 1 2 2 2 2 2 2 2 2 2 2 2 2'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="a"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="b"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts: []
+  # 고유 호출이 충분하고(15분 약 45건) 실패가 1/3이면 두 replica가 같은 값을 내보내도 울린다.
+  - interval: 1m
+    input_series:
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="a"}'
+        values: '0+1x20'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="b"}'
+        values: '0+1x20'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="a"}'
+        values: '0+2x20'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="b"}'
+        values: '0+2x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: '최근 15분 AI 호출 실패율이 30% 초과 (호출 5건 이상일 때만)'
