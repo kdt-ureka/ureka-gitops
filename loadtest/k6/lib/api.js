@@ -32,6 +32,14 @@ function body(response) {
   }
 }
 
+// 응답이 "200이고 우리 API의 JSON(data가 있음)"인지 본다.
+// 주소가 틀리면 프런트 nginx가 화면 HTML을 200으로 돌려주므로 상태 코드만 보면 속는다.
+export function okData(response, status) {
+  if (response.status !== (status || 200)) return false;
+  const parsed = body(response);
+  return !!parsed && parsed.data !== undefined && parsed.data !== null;
+}
+
 export function errorCode(response) {
   const parsed = body(response);
   return parsed && parsed.error ? parsed.error.code : '';
@@ -53,6 +61,14 @@ export function login(account) {
   );
   const parsed = response.status === 200 ? body(response) : null;
   return { response, token: parsed && parsed.data ? parsed.data.accessToken : null };
+}
+
+// API-AUTH-010 내 정보. 화면은 로그인 직후와 새로 고침 때마다 부른다.
+export function me(token) {
+  return http.get(`${urls.auth}/api/auth/v1/users/me`, {
+    headers: bearer(token),
+    tags: { name: 'GET /auth/users/me' },
+  });
 }
 
 // ---- content (인증 없음) ----
@@ -79,6 +95,40 @@ export function search(word) {
   });
 }
 
+// 검색 화면: 낱말 하나로 작품·인물을 함께 찾는다(type=all).
+export function searchAll(word) {
+  return http.get(`${urls.content}/api/content/v1/search?q=${encodeURIComponent(word)}&type=all`, {
+    tags: { name: 'GET /content/search' },
+  });
+}
+
+export function popularSearches() {
+  return http.get(`${urls.content}/api/content/v1/popular-searches`, {
+    tags: { name: 'GET /content/popular-searches' },
+  });
+}
+
+// 홈 화면 첫 줄: 제목마다 검색을 동시에 보낸다(브라우저처럼 한 서버에 6개씩).
+// 제목이 정확히 하나만 맞으면 그 작품의 ID를, 아니면 null을 넣어 돌려준다.
+export function homeFeatured(titles) {
+  if (titles.length === 0) return [];
+  const responses = http.batch(
+    titles.map((title) => [
+      'GET',
+      `${urls.content}/api/content/v1/search?q=${encodeURIComponent(title)}&type=content`,
+      null,
+      { tags: { name: 'GET /content/search (홈 제목)' } },
+    ]),
+  );
+  const normalize = (value) => String(value || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  return responses.map((response, index) => {
+    const parsed = response.status === 200 ? body(response) : null;
+    const items = parsed && parsed.data && Array.isArray(parsed.data.items) ? parsed.data.items : [];
+    const matches = items.filter((item) => item.type === 'CONTENT' && normalize(item.title) === normalize(titles[index]));
+    return { response, contentId: matches.length === 1 ? matches[0].id : null };
+  });
+}
+
 export function catalogs() {
   return http.get(`${urls.content}/api/content/v1/catalogs`, { tags: { name: 'GET /content/catalogs' } });
 }
@@ -100,6 +150,32 @@ export function messageQuota(token) {
   });
   const parsed = response.status === 200 ? body(response) : null;
   return parsed ? parsed.data : null;
+}
+
+// 채팅 화면이 여는 대화 목록(한 번에 20개). 대화 ID 목록을 돌려준다.
+export function conversations(token) {
+  const response = http.get(`${urls.chat}/api/chat/v1/conversations?limit=20`, {
+    headers: bearer(token),
+    tags: { name: 'GET /chat/conversations' },
+  });
+  const parsed = response.status === 200 ? body(response) : null;
+  const items = parsed && parsed.data && Array.isArray(parsed.data.items) ? parsed.data.items : [];
+  return { response, ids: items.map((item) => item.conversationId) };
+}
+
+// 대화 하나의 메시지 목록(한 번에 100개, 화면과 같다).
+export function conversationMessages(token, conversationId) {
+  return http.get(`${urls.chat}/api/chat/v1/conversations/${conversationId}/messages?limit=100`, {
+    headers: bearer(token),
+    tags: { name: 'GET /chat/conversations/{id}/messages' },
+  });
+}
+
+export function messageQuotaResponse(token) {
+  return http.get(`${urls.chat}/api/chat/v1/message-quota`, {
+    headers: bearer(token),
+    tags: { name: 'GET /chat/message-quota' },
+  });
 }
 
 // 가장 최근 대화 1개의 ID. 대화는 회원당 10개까지라서 실행할 때마다 새로 만들지 않고 이어 쓴다.

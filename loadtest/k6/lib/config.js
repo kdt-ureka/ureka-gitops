@@ -11,6 +11,14 @@ function int(name, fallback) {
   return value;
 }
 
+function ratio(name, fallback) {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!(value > 0 && value <= 1)) throw new Error(`${name}은 0보다 크고 1 이하인 비율이어야 한다(예: 0.2 = 20%): ${raw}`);
+  return value;
+}
+
 function trimSlash(url) {
   return (url || '').replace(/\/+$/, '');
 }
@@ -27,7 +35,8 @@ export const urls = {
 
 // ---- 어떤 시나리오를 돌릴지 ----
 // LLM을 부르는 recommend·chat·limit은 이름을 직접 적어야만 돈다(기본값에 없음).
-export const ALL_SCENARIOS = ['browse', 'login', 'recommend', 'chat', 'limit'];
+// chatview는 채팅 화면을 여는 조회만 한다(LLM을 부르지 않는다).
+export const ALL_SCENARIOS = ['browse', 'login', 'chatview', 'recommend', 'chat', 'limit'];
 export const LLM_SCENARIOS = ['recommend', 'chat', 'limit'];
 export const enabled = (env.SCENARIOS || 'browse,login')
   .split(',')
@@ -38,18 +47,47 @@ for (const name of enabled) {
 }
 
 // ---- 부하 크기 ----
-// smoke: 스크립트가 끝까지 도는지만 본다(가상 사용자 1명, 몇 번).
-// load : 실제 측정. 가상 사용자를 천천히 올렸다가 유지하고 내린다.
+// smoke : 스크립트가 끝까지 도는지만 본다(가상 사용자 1명, 몇 번).
+// load  : 평소 예상 부하. 가상 사용자를 천천히 올렸다가 유지하고 내린다.
+// stress: 어디서 무너지는지 본다. 기준 인원의 1배, 2배, 3배…로 계단처럼 올린다.
+// spike : 갑자기 몰릴 때를 본다. 기준 인원으로 돌다가 짧은 시간에 몇 배로 올렸다가 되돌린다.
+// soak  : 오래 돌려 새는 것이 있는지 본다. 기준 인원으로 길게 유지한다.
+// stress·spike·soak는 LLM을 부르지 않는 시나리오(browse·login·chatview)에만 적용된다.
+export const PROFILES = ['smoke', 'load', 'stress', 'spike', 'soak'];
 export const profile = env.PROFILE || 'smoke';
-if (!['smoke', 'load'].includes(profile)) throw new Error(`PROFILE은 smoke 또는 load: ${profile}`);
+if (!PROFILES.includes(profile)) throw new Error(`PROFILE은 ${PROFILES.join(', ')} 중 하나: ${profile}`);
 
+// 기준 인원(가상 사용자 수). stress·spike는 이 숫자에 배수를 곱한다.
 export const load = {
   browseVus: int('BROWSE_VUS', 10),
   loginVus: int('LOGIN_VUS', 5),
+  chatviewVus: int('CHATVIEW_VUS', 5),
   rampUp: env.RAMP_UP || '30s',
   hold: env.HOLD || '2m',
   rampDown: env.RAMP_DOWN || '15s',
+  // stress: STRESS_STEPS계단, 계단마다 STRESS_STEP 동안 유지
+  stressSteps: int('STRESS_STEPS', 4),
+  stressStep: env.STRESS_STEP || '2m',
+  // spike: 기준 인원 → SPIKE_MULT배로 SPIKE_RAMP 만에 올려 SPIKE_HOLD 유지 → 되돌려 SPIKE_RECOVER 동안 회복을 본다
+  spikeMult: int('SPIKE_MULT', 5),
+  spikeRamp: env.SPIKE_RAMP || '10s',
+  spikeHold: env.SPIKE_HOLD || '1m',
+  spikeRecover: env.SPIKE_RECOVER || '1m',
+  // soak: SOAK_HOLD 동안 유지
+  soakHold: env.SOAK_HOLD || '30m',
 };
+
+// ---- 중단 기준 ----
+// 에러율이 이 값을 넘으면 k6가 스스로 멈춘다(공유 환경을 망가뜨리지 않기 위해). 0.2 = 20%.
+// 시작 직후의 흔들림은 보지 않도록 ABORT_DELAY가 지난 뒤부터 판정한다. smoke에는 걸지 않는다.
+export const abort = {
+  errorRate: ratio('ABORT_ERROR_RATE', 0.2),
+  delay: env.ABORT_DELAY || '30s',
+};
+
+// ---- 로그인 토큰 ----
+// auth의 접근 토큰은 15분 뒤 만료된다. 가상 사용자는 이 시간이 지나면 다시 로그인한다(기본 10분).
+export const tokenMaxAgeSec = int('TOKEN_MAX_AGE_SEC', 600);
 
 // ---- LLM 비용 상한 ----
 // 추천·채팅 1번 = LLM 호출 1번이다. k6의 shared-iterations는 "전체 합쳐서 딱 N번"만 돌기 때문에
@@ -127,7 +165,7 @@ export function accountForVu(vu) {
 // 시작 전에 계정이 모자라지 않은지 본다. 문제가 있으면 문장 목록을 돌려준다.
 export function accountProblems() {
   const problems = [];
-  const needsNormal = enabled.some((name) => ['login', 'recommend', 'chat'].includes(name));
+  const needsNormal = enabled.some((name) => ['login', 'chatview', 'recommend', 'chat'].includes(name));
   if (needsNormal && normalAccounts.length === 0) {
     problems.push('시험 계정이 없다. ACCOUNTS_FILE 또는 TEST_LOGIN_ID·TEST_PASSWORD를 준다.');
   }
@@ -141,8 +179,23 @@ export function accountProblems() {
   return problems;
 }
 
+function words(raw) {
+  return raw.split(',').map((w) => w.trim()).filter((w) => w !== '');
+}
+
 // 작품 조회에서 쓰는 검색어. SEARCH_WORDS="사랑,액션" 으로 바꿀 수 있다.
-export const searchWords = (env.SEARCH_WORDS || '사랑,액션,가족,스릴러,코미디').split(',').map((w) => w.trim());
+// 모든 가상 사용자가 같은 말만 찾으면 캐시에만 맞으므로 여러 개를 섞는다.
+export const searchWords = words(
+  env.SEARCH_WORDS ||
+    '사랑,액션,가족,스릴러,코미디,로맨스,공포,판타지,범죄,전쟁,음악,여행,학교,우주,복수,형사,요리,겨울,바다,친구',
+);
+
+// 홈 화면은 첫 줄(화제작 10개)의 제목마다 검색을 1번씩 부른다(ureka-frontend features/home/collections.ts).
+// HOME_TITLES로 바꿀 수 있고, HOME_FEATURED=0이면 이 부분을 건너뛴다.
+const homeTitleList = words(
+  env.HOME_TITLES || '100일의 거짓말,욕망의 덫,라이어,사랑이 온다,굿 파트너,직장인들,푸른길,재혼 황후,가족관계증명서,대리 수능',
+);
+export const homeTitles = homeTitleList.slice(0, int('HOME_FEATURED', homeTitleList.length));
 
 // 채팅에 보내는 문장.
 export const chatTexts = [

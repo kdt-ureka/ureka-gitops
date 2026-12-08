@@ -1,4 +1,5 @@
-// 실행이 끝나면 보고서(docs#78)에 옮길 숫자만 표로 보여 준다: RPS, p95, 에러율, 한도에 막힌 횟수.
+// 실행이 끝나면 보고서(docs#78)에 옮길 숫자만 표로 보여 준다: RPS, p95, p99, 에러율, 한도에 막힌 횟수.
+// 시작·끝 시각도 찍는다. Grafana 그래프에서 같은 구간을 찾을 때 쓴다.
 // SUMMARY_FILE=results/이름.json 을 주면 k6가 모은 전체 숫자도 파일로 남긴다.
 
 function metric(data, name) {
@@ -16,13 +17,20 @@ function passed(data, name) {
   return Object.values(found.thresholds).every((result) => result.ok);
 }
 
-export function buildSummary(data, scenarioNames, p95Limits) {
+function clock(date) {
+  // 한국 시각(UTC+9)으로 HH:MM:SS
+  return new Date(date.getTime() + 9 * 3600 * 1000).toISOString().slice(11, 19);
+}
+
+export function buildSummary(data, scenarioNames, p95Limits, p99Limits, profile) {
   const seconds = data.state.testRunDurationMs / 1000;
+  const ended = new Date();
+  const started = data.setup_data && data.setup_data.startedAt ? new Date(data.setup_data.startedAt) : new Date(ended.getTime() - seconds * 1000);
   const lines = [];
   lines.push('');
-  lines.push(`== Ureka k6 결과 (전체 ${fixed(seconds, 0)}초) ==`);
-  lines.push('| 시나리오 | 요청 수 | RPS | p95(ms) | p95 기준(ms) | 에러율(%) | 판정 |');
-  lines.push('|---|---|---|---|---|---|---|');
+  lines.push(`== Ureka k6 결과 (${profile}, 전체 ${fixed(seconds, 0)}초, 한국 시각 ${clock(started)} ~ ${clock(ended)}) ==`);
+  lines.push('| 시나리오 | 요청 수 | RPS | p95(ms) | p95 기준 | p99(ms) | p99 기준 | 에러율(%) | 판정 |');
+  lines.push('|---|---|---|---|---|---|---|---|---|');
   for (const name of scenarioNames) {
     const reqs = metric(data, `http_reqs{scenario:${name}}`);
     const duration = metric(data, `http_req_duration{scenario:${name}}`);
@@ -32,6 +40,7 @@ export function buildSummary(data, scenarioNames, p95Limits) {
     lines.push(
       `| ${name} | ${reqs ? reqs.count : 0} | ${fixed(reqs ? reqs.rate : 0, 2)} | ` +
         `${fixed(duration ? duration['p(95)'] : null, 0)} | ${p95Limits[name]} | ` +
+        `${fixed(duration ? duration['p(99)'] : null, 0)} | ${p99Limits[name]} | ` +
         `${fixed(failed ? failed.rate * 100 : 0, 2)} | ${ok ? '통과' : '기준 넘음'} |`,
     );
   }
