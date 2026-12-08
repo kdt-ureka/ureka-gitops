@@ -186,13 +186,13 @@ tests:
       - eval_time: 8m
         alertname: DeploymentNoAvailableReplicas
         exp_alerts: []
-  # chat 대기열과 실패 작업(수집이 켜진 뒤에 의미가 있다).
+  # chat 대기열(수집이 켜진 뒤에 의미가 있다). replica 두 개가 같은 값을 내보내도 알림은 하나다.
   - interval: 1m
     input_series:
-      - series: 'chat_worker_backlog{job="ureka-chat",instance="t"}'
+      - series: 'chat_worker_backlog{job="ureka-chat",instance="a"}'
         values: '5 5 5 30x12'
-      - series: 'chat_failed_jobs{job="ureka-chat",instance="t"}'
-        values: '0x5 3x15'
+      - series: 'chat_worker_backlog{job="ureka-chat",instance="b"}'
+        values: '5 5 5 30x12'
     alert_rule_test:
       - eval_time: 6m
         alertname: ChatWorkerBacklogHigh
@@ -203,21 +203,32 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: '처리 대기 중인 채팅 작업이 5분간 20건 초과'
-      - eval_time: 4m
-        alertname: ChatFailedJobsIncreasing
-        exp_alerts: []
-      - eval_time: 8m
-        alertname: ChatFailedJobsIncreasing
-        exp_alerts:
-          - exp_labels: {job: ureka-chat, instance: t, severity: warning}
-            exp_annotations:
-              summary: '최근 15분 사이 실패한 채팅 작업 발생'
-  # AI 호출 실패율: 호출이 충분하고 실패가 1/3이면 울린다.
+  # AI 호출 실패율: chat replica 두 개가 같은 DB 누계를 내보낸다. 고유 호출 3건(실패 2·성공 1)을 두 번 더해
+  # 6건으로 세면 최소 5건 가드가 뚫린다. replica 중복을 한 번만 세므로 조용해야 한다.
   - interval: 1m
     input_series:
-      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure"}'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="a"}'
+        values: '0 1 2 2 2 2 2 2 2 2 2 2 2 2'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="b"}'
+        values: '0 1 2 2 2 2 2 2 2 2 2 2 2 2'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="a"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="b"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts: []
+  # 고유 호출이 충분하고(15분 약 45건) 실패가 1/3이면 두 replica가 같은 값을 내보내도 울린다.
+  - interval: 1m
+    input_series:
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="a"}'
         values: '0+1x20'
-      - series: 'ohp_llm_calls_total{stage="answer",outcome="success"}'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure",instance="b"}'
+        values: '0+1x20'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="a"}'
+        values: '0+2x20'
+      - series: 'ohp_llm_calls_total{stage="answer",outcome="success",instance="b"}'
         values: '0+2x20'
     alert_rule_test:
       - eval_time: 3m
@@ -229,14 +240,3 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: '최근 15분 AI 호출 실패율이 30% 초과 (호출 5건 이상일 때만)'
-  # 호출이 3건뿐이면 실패율이 높아도(2/3) 울리지 않는다.
-  - interval: 1m
-    input_series:
-      - series: 'ohp_llm_calls_total{stage="answer",outcome="failure"}'
-        values: '0 1 2 2 2 2 2 2 2 2 2 2 2 2'
-      - series: 'ohp_llm_calls_total{stage="answer",outcome="success"}'
-        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1'
-    alert_rule_test:
-      - eval_time: 13m
-        alertname: LlmCallFailureRateHigh
-        exp_alerts: []

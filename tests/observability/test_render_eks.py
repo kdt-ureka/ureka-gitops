@@ -1,5 +1,6 @@
 """EKS 관측 설정(gitops#37) 오프라인 검사. helm과 PyYAML만 쓴다. 클러스터에 접근하지 않는다."""
 import importlib.util
+import re
 from pathlib import Path
 import subprocess
 import unittest
@@ -129,6 +130,28 @@ class EksObservability(unittest.TestCase):
         self.assertEqual(load(VALUES)['components'], load(EC2_VALUES)['components'])
         self.assertTrue(load(VALUES)['appMetrics']['enabled'])
         self.assertFalse(load(VALUES)['appMetrics']['chatEnabled'])
+
+    def test_rules_only_use_kube_state_metrics_that_are_collected_and_allowed(self):
+        # 규칙이 쓰는 kube_* 지표의 종류(pod·node·deployment)가 kube-state-metrics 수집 인자와 RBAC에 모두 있어야 한다.
+        # 규칙 시험은 가짜 시계열을 직접 넣으므로, 수집이 빠져도 통과한다. 여기서 막는다.
+        rules = yaml.safe_load((ROOT / CHART / 'files/rules.yml').read_text())
+        exprs = ' '.join(r['expr'] for g in rules['groups'] for r in g['rules'])
+        kinds = {'pod': 'pods', 'node': 'nodes', 'deployment': 'deployments'}
+        used = set(re.findall(r'\bkube_([a-z]+)_', exprs))
+        self.assertTrue(used <= set(kinds), used - set(kinds))
+        self.assertIn('deployment', used)
+        ksm = next(d for d in self.kind('Deployment') if d['metadata']['name'] == 'obs-kube-state-metrics')
+        (container,) = ksm['spec']['template']['spec']['containers']
+        (arg,) = [a for a in container['args'] if a.startswith('--resources=')]
+        collected = set(arg.split('=', 1)[1].split(','))
+        role = next(d for d in self.kind('ClusterRole') if d['metadata']['name'] == 'ureka-observability-state')
+        allowed = {(g, r) for rule in role['rules'] for g in rule['apiGroups'] for r in rule['resources']
+                   if {'get', 'list', 'watch'} <= set(rule['verbs'])}
+        group = {'pods': '', 'nodes': '', 'deployments': 'apps'}
+        for kind in used:
+            resource = kinds[kind]
+            self.assertIn(resource, collected, kind)
+            self.assertIn((group[resource], resource), allowed, kind)
 
 if __name__ == '__main__':
     unittest.main()

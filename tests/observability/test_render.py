@@ -47,7 +47,7 @@ class ObservabilityRendering(unittest.TestCase):
         for items in (self.disabled, self.enabled):
             ksm = next(d for d in objects(items, 'Deployment') if d['metadata']['name'] == 'obs-kube-state-metrics')
             args = ksm['spec']['template']['spec']['containers'][0]['args']
-            self.assertEqual(args, ['--resources=pods,nodes'])
+            self.assertEqual(args, ['--resources=pods,nodes,deployments'])
             for d in objects(items, 'Deployment'):
                 for c in d['spec']['template']['spec']['containers']:
                     for a in c.get('args', []):

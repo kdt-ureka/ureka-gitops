@@ -77,6 +77,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: '서비스 평균 응답 시간이 10분간 1초 초과 (히스토그램 지표가 없어 평균 기준)'
+      # kube-state-metrics가 deployments를 수집해야 동작한다(workloads.yaml, rbac.yaml). auth는 Rollout이라 이 두 규칙의 대상이 아니다.
       - alert: DeploymentReplicasUnavailable
         expr: kube_deployment_status_replicas_available < kube_deployment_spec_replicas
         for: 5m
@@ -89,6 +90,7 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: 'Deployment의 준비된 Pod가 2분간 0개'
+      # chat_failed_jobs는 현재 FAILED 행 수(삭제로 줄 수 있는 값)라 증가량 규칙을 두지 않는다. 실제 실패 counter가 생기면 추가한다.
       # chat 지표는 EKS에서 아직 수집하지 않는다(appMetrics.chatEnabled=false). 수집이 켜지기 전에는 울리지 않는다.
       - alert: ChatWorkerBacklogHigh
         expr: max(chat_worker_backlog) > 20
@@ -96,17 +98,13 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: '처리 대기 중인 채팅 작업이 5분간 20건 초과'
-      - alert: ChatFailedJobsIncreasing
-        expr: increase(chat_failed_jobs[15m]) > 0
-        for: 1m
-        labels: {severity: warning}
-        annotations:
-          summary: '최근 15분 사이 실패한 채팅 작업 발생'
+      # chat은 같은 DB 누계를 replica마다 내보낸다. 분자·분모·최소 건수 모두 (stage,outcome)별 max로 한 번만 센다.
+      # 데이터 범위는 수집 중인 chat DB 하나(appNamespace 하나)다. 서로 다른 환경을 함께 수집하면 하나만 고르게 되므로 그때 다시 본다.
       - alert: LlmCallFailureRateHigh
         expr: |
-          sum(increase(ohp_llm_calls_total{outcome="failure"}[15m]))
-            / sum(increase(ohp_llm_calls_total[15m])) > 0.3
-          and sum(increase(ohp_llm_calls_total[15m])) >= 5
+          sum(max by(stage,outcome) (increase(ohp_llm_calls_total{outcome="failure"}[15m])))
+            / sum(max by(stage,outcome) (increase(ohp_llm_calls_total[15m]))) > 0.3
+          and sum(max by(stage,outcome) (increase(ohp_llm_calls_total[15m]))) >= 5
         for: 5m
         labels: {severity: warning}
         annotations:

@@ -82,8 +82,8 @@ PC 연결은 준혁님이 관리하는 SSM 경로로 한다. `--address 0.0.0.0`
 
 - working set은 RSS/heap/전체 네이티브와 다르다. nonheap은 힙 바깥 전체가 아니다. max=-1은 제외한다. 수집 중단을 0으로 채우지 않는다.
 - chat DB 누계는 replica 간 합산하지 않는다(대시보드 max). HTTP 시간은 응답 시작까지이며 SSE 최종 완료 p95가 아니다. AI 누계는 provider 청구액이 아니다.
-- 알림 규칙 15개는 Prometheus에서 평가만 한다. 초기 8개(`ureka-initial`: Pod·노드 상태, 메모리·CPU limit 80% 경고 포함)와 서비스 7개(`ureka-service`: 5xx 비율, 평균 응답 시간, Deployment 준비된 Pod 부족·0개, chat 대기열·실패 작업, AI 호출 실패율)다. 아직 수신 채널/Alertmanager/ops 자동 등록이 없다. 임계값과 점검 처리·누락 대상 감지는 설치 후 공동 조정한다.
-- 서비스 알림의 한계: 응답 시간은 히스토그램 지표가 없어 평균 기준이며 p95가 아니다. chat·AI 규칙은 chat 지표를 수집해야(`appMetrics.chatEnabled`) 동작하고, 수집이 꺼진 동안에는 울리지 않는다. 기준값은 첫 부하 측정 뒤 조정한다.
+- 알림 규칙 14개는 Prometheus에서 평가만 한다. 초기 8개(`ureka-initial`: Pod·노드 상태, 메모리·CPU limit 80% 경고 포함)와 서비스 6개(`ureka-service`: 5xx 비율, 평균 응답 시간, Deployment 준비된 Pod 부족·0개, chat 대기열, AI 호출 실패율)다. 아직 수신 채널/Alertmanager/ops 자동 등록이 없다. 임계값과 점검 처리·누락 대상 감지는 설치 후 공동 조정한다.
+- 서비스 알림의 한계: 응답 시간은 히스토그램 지표가 없어 평균 기준이며 p95가 아니다. Deployment 규칙은 kube-state-metrics가 `deployments`를 수집해야 동작하고(`--resources=pods,nodes,deployments`, ClusterRole `apps/deployments` 읽기), auth는 Rollout이라 이 규칙의 대상이 아니다. chat·AI 규칙은 chat 지표를 수집해야(`appMetrics.chatEnabled`) 동작하고, 수집이 꺼진 동안에는 울리지 않는다. AI 실패율은 chat이 같은 DB 누계를 replica마다 내보내므로 (stage,outcome)별 max로 한 번만 세며, 수집하는 chat DB가 하나일 때만 맞다. 실패한 채팅 작업 수(`chat_failed_jobs`)는 현재 FAILED 행 수라 삭제로 줄 수 있어 증가량 규칙을 두지 않았다. 기준값은 첫 부하 측정 뒤 조정한다.
 - local-path PVC는 EC2 stop/start 때 유지되지만 노드/디스크 재생성 복구를 보장하지 않는다. PVC 삭제·자동 prune으로 종료하지 않는다. 로그/백업·SLO 보고서는 후속 작업이다.
 
 ## 오프라인 검증
