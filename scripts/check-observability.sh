@@ -34,3 +34,5 @@ PY
 "$promtool" check config --syntax-only "$work/prometheus.yml"
 "$promtool" check rules "$work/rules.yml" "$work/queries.yml"
 (cd tests/observability && "$promtool" test rules rules-test.yml)
+# Alertmanager 설정(Discord 수신) 문법. 웹훅 주소는 Secret 파일 경로만 적혀 있어 실제 주소·네트워크 접근이 없다.
+"${AMTOOL:-amtool}" check-config charts/ureka-observability/files/alertmanager.yml

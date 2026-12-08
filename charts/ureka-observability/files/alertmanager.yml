@@ -1,0 +1,32 @@
+# Prometheus 규칙(rules.yml)이 울리면 Discord로 보낸다. 웹훅 주소는 Secret 파일(webhook_url)에서 읽는다.
+global:
+  resolve_timeout: 5m
+route:
+  receiver: discord
+  group_by: [alertname, namespace]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: discord
+      group_wait: 10s
+      repeat_interval: 1h
+receivers:
+  - name: discord
+    discord_configs:
+      - webhook_url_file: /etc/alertmanager/secrets/webhook_url
+        send_resolved: true
+        title: '[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}'
+        message: |-
+          {{ range .Alerts -}}
+          • {{ .Annotations.summary }}
+            {{ with .Labels.namespace }}namespace={{ . }} {{ end }}{{ with .Labels.deployment }}deployment={{ . }} {{ end }}{{ with .Labels.pod }}pod={{ . }} {{ end }}{{ with .Labels.application }}app={{ . }} {{ end }}
+          {{ with .Annotations.runbook_url }}  <{{ . }}>
+          {{ end }}
+          {{- end }}
+# 같은 Deployment에서 "전부 내려감"이 울리면 "일부 부족"은 숨긴다.
+inhibit_rules:
+  - source_matchers: ['alertname="DeploymentNoAvailableReplicas"']
+    target_matchers: ['alertname="DeploymentReplicasUnavailable"']
+    equal: [namespace, deployment]

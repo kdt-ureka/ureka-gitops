@@ -130,5 +130,42 @@ class EksObservability(unittest.TestCase):
         self.assertTrue(load(VALUES)['appMetrics']['enabled'])
         self.assertFalse(load(VALUES)['appMetrics']['chatEnabled'])
 
+    def test_alertmanager_sends_to_discord_with_secret_outside_git(self):
+        values = {**load(f'{CHART}/values.yaml')['alertmanager'], **load(VALUES)['alertmanager']}
+        self.assertTrue(values['enabled'])
+        self.assertRegex(values['digest'], r'^sha256:[0-9a-f]{64}$')
+        am = next(d for d in self.kind('Deployment') if d['metadata']['name'] == 'obs-alertmanager')
+        spec = am['spec']['template']['spec']
+        (container,) = spec['containers']
+        self.assertEqual(container['image'], f"prom/alertmanager:{values['tag']}@{values['digest']}")
+        self.assertEqual(container['securityContext']['readOnlyRootFilesystem'], True)
+        self.assertEqual(spec['automountServiceAccountToken'], False)
+        # 웹훅 주소는 Git·차트에 없다. 사람이 만든 Secret을 파일로 읽는다(Secret이 없으면 이 Pod만 대기한다).
+        webhook = next(v for v in spec['volumes'] if v['name'] == 'webhook')
+        self.assertEqual(webhook['secret']['secretName'], values['discordSecret'])
+        self.assertEqual([i['key'] for i in webhook['secret']['items']], ['webhook_url'])
+        self.assertFalse(self.kind('Secret'))
+        cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-alertmanager')
+        config = yaml.safe_load(cfg['data']['alertmanager.yml'])
+        (discord,) = config['receivers'][0]['discord_configs']
+        self.assertEqual(discord['webhook_url_file'], '/etc/alertmanager/secrets/webhook_url')
+        self.assertNotIn('webhook_url', discord)  # 주소를 설정 파일에 직접 쓰지 않는다.
+        # Prometheus는 이 Alertmanager로 알림을 보낸다. 들어오는 연결은 Prometheus만 허용한다.
+        prom = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
+        alerting = yaml.safe_load(prom['data']['prometheus.yml'])['alerting']['alertmanagers']
+        self.assertEqual(alerting[0]['static_configs'][0]['targets'], [f"obs-alertmanager:{values['port']}"])
+        policy = next(d for d in self.kind('NetworkPolicy') if d['metadata']['name'] == 'obs-prometheus-to-alertmanager')
+        (rule,) = policy['spec']['ingress']
+        self.assertEqual(rule['from'], [{'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'obs-prometheus'}}}])
+        self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': values['port']}])
+
+    def test_alertmanager_is_off_by_default(self):
+        # EC2 값은 Alertmanager를 켜지 않는다. 켜지 않은 환경의 렌더에는 아무것도 생기지 않는다.
+        out = subprocess.check_output(['helm', 'template', 'ureka-observability', CHART, '-n', 'observability', '-f', EC2_VALUES], cwd=ROOT, text=True)
+        names = [d['metadata']['name'] for d in yaml.safe_load_all(out) if d]
+        self.assertFalse([n for n in names if 'alertmanager' in n])
+        prom = next(d for d in yaml.safe_load_all(out) if d and d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'obs-prometheus')
+        self.assertNotIn('alerting', yaml.safe_load(prom['data']['prometheus.yml']))
+
 if __name__ == '__main__':
     unittest.main()

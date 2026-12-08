@@ -4,6 +4,10 @@
 #   kubectl --context ureka-eks apply -f argocd/eks/observability-app.yaml
 # Grafana 관리자 Secret(ureka-grafana-admin, admin-user/admin-password 키)은 Git에 없다. monitoring 네임스페이스에 사람이 만든다.
 #   Secret이 생길 때까지 Grafana Pod만 대기한다(Prometheus·kube-state-metrics는 뜬다). EC2용 scripts/ec2/prepare-observability-secrets.py는 context·네임스페이스가 달라 그대로 못 쓴다.
+# Alertmanager(Discord 알림): 웹훅 주소도 Git에 없다. monitoring에 Secret ureka-alertmanager-discord(키 webhook_url)를 사람이 만든다.
+#   Secret이 생길 때까지 Alertmanager Pod만 대기한다. 주소를 명령 인자·채팅·Git에 쓰지 않는다(파일에서 읽는다).
+#   kubectl --context ureka-eks -n monitoring create secret generic ureka-alertmanager-discord --from-file=webhook_url=<한 줄 파일, 끝 줄바꿈 없음>
+#   Pod를 만든 뒤 알림 확인은 Prometheus 화면의 Alerts에서 한다. 저장소가 없어서(emptyDir) Pod를 다시 띄우면 무음 설정이 사라진다.
 # 네임스페이스는 monitoring이다(설계서 7절, charts/ureka-networkpolicy의 지표 포트 허용 대상과 같은 이름). EC2는 observability.
 # 화면은 ClusterIP만 있다. 볼 때는 관리자가 port-forward를 연다.
 #   kubectl --context ureka-eks -n monitoring port-forward svc/obs-grafana 3000:3000
