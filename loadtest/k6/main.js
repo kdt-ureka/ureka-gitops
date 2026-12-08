@@ -12,7 +12,7 @@ import * as api from './lib/api.js';
 import * as config from './lib/config.js';
 import { buildSummary } from './lib/summary.js';
 
-// 1차 기준값. 12/09 첫 측정 뒤에 실제 숫자를 보고 고친다.
+// 1차 기준값. 12/09 첫 측정 전에 확정하고, 12/14~15 재측정까지 바꾸지 않는다(HPA 전과 후를 같은 기준으로 비교).
 // chat → 추천은 "p95 5초가 측정 목표, 전체 기한 15초"(API 명세서 미결정 사항)라서 기한 15초를 넘는지만 판정한다.
 const P95_LIMIT_MS = { browse: 1000, login: 2000, chatview: 1000, recommend: 15000, chat: 15000, limit: 15000 };
 // p99는 "가장 느린 1%"다. p95는 괜찮은데 p99만 나쁘면 가끔 오래 걸리는 요청이 있다는 뜻이다.

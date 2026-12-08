@@ -117,7 +117,7 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 | UF-05 | 채팅으로 추천을 받는다 | `chat` | 페르소나가 있는 계정, 가상 사용자마다 1개 | 횟수 고정: 1명이 3번 | `done` 이벤트로 끝남, 기한 15초 안(p95), 에러율 5% 미만 | chat·chat-worker·recommend Pod, 로그 |
 | UF-06 | 하루 한도를 넘으면 막힌다 | `limit` | `"use": "limit"` 계정 | 1명이 1번 | 한도 뒤 요청이 429 `CHAT_DAILY_LIMIT_EXCEEDED` | 없음 |
 
-- 합격 기준 숫자는 **측정 전에 잡은 값**이다. 근거가 되는 서비스 목표(SLO)가 아직 없어서, 첫 측정 뒤에 실제 숫자를 보고 고친다. 고칠 곳은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`이다.
+- 합격 기준 숫자는 **측정 전에 잡은 값**이다. 근거가 되는 서비스 목표(SLO)가 아직 없다. 12/09 첫 측정 전에 확정하고, 그 뒤에는 12/14~15 재측정까지 바꾸지 않는다(HPA 전과 후를 같은 기준으로 비교하려고). 고칠 곳은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`이다.
 - 회원 가입과 비회원 토큰 발급은 봇 확인 때문에 k6로 돌릴 수 없어 케이스가 없다.
 - 결과 표 위에 실행 이름표(`RUN_LABEL`)와 시작·종료 시각(UTC와 한국 시각)이 나온다. `SUMMARY_FILE`을 주면 결과 파일의 `run`에도 남는다. Grafana에서 같은 구간을 찾고, DB 방식과 SQS 방식, 개선 전과 후를 나란히 놓을 때 쓴다. k6는 사용자 쪽에서 재고 Grafana는 서버 쪽에서 재므로 두 숫자는 비슷하지만 같지 않다.
 - 같은 계정을 여러 가상 사용자가 써도 된다. auth는 로그인할 때마다 토큰 계열을 새로 만들고 기존 것을 끊지 않는다. 로그아웃도 그 로그인의 계열만 끊는다(auth `TokenService`). 그래서 `login`과 `chat`을 같은 계정으로 함께 돌려도 된다. 다만 `chat`은 같은 계정으로 동시에 보내면 409가 나서 가상 사용자마다 계정이 필요하다.
@@ -142,18 +142,7 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 2. `local-test-personas.example.sql` → 그 계정들의 페르소나. 로컬은 AI가 꺼져 있어 API로는 만들 수 없다(503 `AI_UNAVAILABLE`)
 3. `accounts.example.json`을 `accounts.json`으로 복사하고 1번에서 준 비밀번호를 적는다
 
-12/08 기준 `ureka-local`의 compose에는 chat의 `RECOMMEND_COMPLETION_RESERVE_SECONDS`가 없다. 이 값이 없으면 chat `/readyz`가 503이고 추천이 503 `COMMON_SERVICE_UNAVAILABLE`로 실패한다. `ureka-local`이 고쳐지기 전까지는 덮어쓰기 파일로 값을 준다:
-
-```bash
-cat > /tmp/k6-override.yml <<'EOF'
-services:
-  ureka-chat:
-    environment: { RECOMMEND_COMPLETION_RESERVE_SECONDS: "2" }
-  chat-worker:
-    environment: { RECOMMEND_COMPLETION_RESERVE_SECONDS: "2" }
-EOF
-docker compose -f compose.yml -f /tmp/k6-override.yml up -d ureka-chat chat-worker
-```
+chat에는 `RECOMMEND_COMPLETION_RESERVE_SECONDS` 값이 있어야 한다. 없으면 chat `/readyz`가 503이고 추천이 503 `COMMON_SERVICE_UNAVAILABLE`로 실패한다. `ureka-local`은 #36부터 이 값을 준다(기본 2). 그보다 오래된 `ureka-local`이면 먼저 최신으로 당긴다.
 
 ## 결정 2: LLM 비용은 "횟수"로 막는다
 
@@ -188,7 +177,7 @@ k6 run -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=limit -e LIMIT_MAX_PAID_CALLS
 
 - 401은 에러율에 들어간다. 토큰이 만료되어 다시 로그인한 것이면 "401을 받아 다시 로그인한 횟수"와 숫자가 같다.
 
-- 판정 기준은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`에 있다. **1차 측정 전에 잡은 값**이라 12/09 측정 뒤 고친다.
+- 판정 기준은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`에 있다. **1차 측정 전에 잡은 값**이다. 12/09 첫 측정 전에 확정하고, 그 뒤 재측정(12/14~15)까지 바꾸지 않는다.
 - 추천·채팅의 기준 15초는 전체 처리 기한이다. p95 5초는 "측정 목표"라서 표의 p95 값으로 따로 비교한다.
 - 채팅의 응답 시간은 **답변이 다 올 때까지** 걸린 시간이다(k6는 SSE를 끝까지 받은 뒤 한 번에 본다).
 - RPS는 "요청 수 ÷ 전체 실행 시간"이다. DB 방식과 SQS 방식을 비교할 때는 같은 옵션으로 각각 돌린다.
@@ -201,7 +190,7 @@ k6 숫자는 "사용자가 느낀 것"만 알려 준다. 병목 위치(#55, docs
 |---|---|---|
 | 모든 Pod의 CPU·메모리·재시작 (auth, content, chat, chat-worker, recommend 포함) | Grafana "Ureka 서비스 상태" | 된다 (cadvisor·kube-state-metrics) |
 | auth·content 평균 응답 시간, 5xx 비율 | Grafana "Ureka 지연·비용" | 된다 (dev만 수집) |
-| chat 응답 시작 시간, 밀린 작업 수, AI 호출 수·실패율·토큰 | Grafana "Ureka 지연·비용", "Ureka LLM 사용량" | **안 된다.** EKS는 `appMetrics.chatEnabled: false`다(`environments/eks/observability/values.yaml`) |
+| chat 응답 시작 시간, 밀린 작업 수, AI 호출 수·실패율·토큰 | Grafana "Ureka 지연·비용", "Ureka LLM 사용량" | **아직 안 된다.** EKS는 `appMetrics.chatEnabled: false`다(`environments/eks/observability/values.yaml`). gitops#154가 병합되면 된다 |
 | recommend 앱 지표 | 없음 | 수집 설정이 없다. Pod CPU·메모리만 보인다 |
 | 서비스 로그(에러 내용) | CloudWatch Logs `/ureka/eks/app` (Fluent Bit, gitops#46) | 설정은 있다. 실제로 쌓이는지는 확인하지 않았다 |
 | 요청 추적(trace) | 없음 | Tempo 같은 것이 없다 |
@@ -209,7 +198,7 @@ k6 숫자는 "사용자가 느낀 것"만 알려 준다. 병목 위치(#55, docs
 주의할 점:
 
 - Grafana의 응답 시간은 **평균**이다. p95는 k6 표에서 본다. chat의 시간은 "응답 시작까지"이고 SSE가 끝날 때까지가 아니다(`docs/ec2-observability.md`).
-- chat 지표는 꺼진 채로 간다. chat의 지표 주소(`/internal/v1/metrics`)는 업무 토큰으로만 열리는데, 그 토큰을 관측에 넣지 않기로 했다(`docs/ec2-observability.md`). 수집 전용 토큰은 chat main(#68까지)에 아직 없다. 그래서 채팅 길(DB 방식과 SQS 방식 비교)의 병목은 k6 결과, Pod CPU·메모리, 로그로 본다.
+- chat 지표는 12/09 아침 기준으로 꺼져 있다. chat#70이 지표 주소(`/internal/v1/metrics`)를 수집 전용 토큰(`CHAT_METRICS_TOKEN`)으로 열게 바꿨고, gitops#153이 수집 준비를 넣었다. 스위치(`chatEnabled`)는 그 이미지를 올리는 gitops#154에서 켠다. #154가 병합되기 전에 돌린 측정은 채팅 길의 병목을 k6 결과, Pod CPU·메모리, 로그로 본다.
 - **12/09 기동 직후 EKS dev의 chat·chat-worker는 Pod 0개다**(gitops#146, DB 점검 동안 임시). chat 이미지 승격 PR이 병합되어 원래대로 돌아오기 전에는 `chat`·`recommend`·`limit` 장면을 돌릴 수 없다. `browse`·`login`은 그 전에도 돌릴 수 있다.
 - #55 머리말에 "S9에 EKS를 켤지, EC2에서 할지 준혁님 확인 필요"가 남아 있다. 어디서 돌리는지에 따라 `BASE_URL`과 위 표가 달라진다.
 - EKS dev는 공개 주소가 없다. 맥에서 돌리면 port-forward를 거치므로 작은 부하만 건다(위 "실행" 참고).
