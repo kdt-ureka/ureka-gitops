@@ -668,7 +668,16 @@ class TargetAndPhaseSafety(unittest.TestCase):
                                ('public-infra', 'aws_wafv2_web_acl.public[0]'),
                                ('public-infra', 'aws_route53_record.cert_validation["example.invalid"]'),
                                ('dns', 'aws_route53_record.public["example.invalid"]'),
-                               ('destroy', 'aws_vpc_security_group_ingress_rule.alb_open["https"]')]:
+                               ('destroy', 'aws_vpc_security_group_ingress_rule.alb_open["https"]'),
+                               ('infra', 'aws_sqs_queue.chat'),
+                               ('infra', 'aws_sqs_queue.chat_dlq'),
+                               ('infra', 'aws_sqs_queue_redrive_allow_policy.chat_dlq'),
+                               ('infra', 'aws_sqs_queue_policy.chat_tls_only["chat"]'),
+                               ('infra', 'aws_iam_role.chat_sqs["api"]'),
+                               ('infra', 'aws_iam_role_policy.chat_sqs["worker"]'),
+                               ('destroy', 'aws_sqs_queue.chat'),
+                               ('destroy', 'aws_sqs_queue.chat_dlq'),
+                               ('destroy', 'aws_iam_role.chat_sqs["worker"]')]:
             with self.subTest(phase=phase):
                 lc.check_plan_scope(self.plan(phase, address, ['delete'] if phase == 'destroy' else None), phase, 'ureka-eks')
 
@@ -680,6 +689,8 @@ class TargetAndPhaseSafety(unittest.TestCase):
                                ('dns', 'aws_wafv2_web_acl.public[0]'),
                                ('dns', 'aws_route53_record.cert_validation["example.invalid"]'),
                                ('destroy', 'aws_db_instance.this'),
+                               ('public-infra', 'aws_sqs_queue.chat'),
+                               ('destroy', 'aws_sqs_queue.other'),
                                ('destroy', 'module.network.aws_vpc.this')]:
             with self.subTest(phase=phase, address=address), self.assertRaises(SafeError):
                 lc.check_plan_scope(self.plan(phase, address, ['delete'] if phase == 'destroy' else None), phase, 'ureka-eks')
