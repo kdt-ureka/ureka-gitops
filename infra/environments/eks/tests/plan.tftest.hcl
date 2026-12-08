@@ -205,7 +205,7 @@ run "chat_queue_matches_contract_and_irsa_is_least_privilege" {
       aws_sqs_queue.chat.receive_wait_time_seconds == 20 && aws_sqs_queue.chat.visibility_timeout_seconds == 30 &&
       aws_sqs_queue.chat.message_retention_seconds == 3600 && aws_sqs_queue.chat_dlq.message_retention_seconds == 345600 &&
       aws_sqs_queue.chat.sqs_managed_sse_enabled && aws_sqs_queue.chat_dlq.sqs_managed_sse_enabled &&
-      aws_sqs_queue.chat.fifo_queue != true &&jsondecode(aws_sqs_queue.chat.redrive_policy).maxReceiveCount == 3 &&
+      aws_sqs_queue.chat.fifo_queue != true && jsondecode(aws_sqs_queue.chat.redrive_policy).maxReceiveCount == 3 &&
       jsondecode(aws_sqs_queue.chat.redrive_policy).deadLetterTargetArn == aws_sqs_queue.chat_dlq.arn
     )
     error_message = "Chat queue must match docs#117: Standard, wait 20s, visibility 30s, retention 1h/4d, SSE-SQS, DLQ after 3 receives."
