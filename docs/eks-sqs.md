@@ -11,10 +11,10 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 | 큐 | Standard `ureka-eks-chat-dev`: 수신 대기 20초, visibility 30초, 3회 수신 후 DLQ, 보관 1시간, SSE-SQS, HTTPS만 허용 | `infra/environments/eks/sqs.tf` |
 | DLQ | `ureka-eks-chat-dev-dlq`: 보관 4일, SSE-SQS, 본 큐만 보낼 수 있음 | 같음 |
 | IRSA | API `ureka-eks-chat-sqs-api`(`SendMessage`·`GetQueueAttributes`), worker `ureka-eks-chat-sqs-worker`(`ReceiveMessage`·`DeleteMessage`·`ChangeMessageVisibility`·`GetQueueAttributes`). 본 큐 ARN만, `dev` 네임스페이스의 `ureka-chat`·`ureka-chat-worker` 서비스계정만 믿음 | 같음 |
-| ServiceAccount | chart 옵션 `serviceAccount.create`. 역할 ARN은 root 앱이 레지스트리 주소의 계정 ID로 조립해 넣음 | `charts/ureka-backend`, `argocd/eks/apps` |
+| ServiceAccount | chart 옵션 `serviceAccount.create`. 역할 ARN은 root 앱이 레지스트리 주소의 계정 ID로 조립해 넣음. Argo CD 프로젝트 `ureka-eks-dev`만 ServiceAccount를 허용(`chatSqs`가 켜진 환경, prod는 허용하지 않음) | `charts/ureka-backend`, `argocd/eks/apps` |
 | 모드 | dev values의 `envOverrides.CHAT_WORKER_MODE: sqs`(api·worker 같은 값), 큐 주소는 root 앱이 넣음. 환경 스위치 `chatSqs`(dev만 true) | `environments/eks/dev`, `argocd/eks/apps/values.yaml` |
 
-`scripts/check-charts.sh`가 api·worker 모드 일치와 root 앱의 큐 주소·역할 주입(모드가 sqs일 때만)을 확인한다.
+`scripts/check-charts.sh`가 api·worker 모드 일치, root 앱의 큐 주소·역할 주입(모드가 sqs일 때만), SQS 모드가 dev 밖에 없는지를 확인한다. 또 root 앱이 넣는 파라미터까지 반영해 렌더링한 자원(ServiceAccount 포함)이 Argo CD 프로젝트의 허용 목록 안에 있는지 대조한다(실제 클러스터 Sync는 확인하지 못했다).
 큐는 EKS 스택에 있어 EKS를 끌 때 같이 지워진다(남는 것은 시험 메시지뿐). 켜기·끄기 도구의 허용 목록(`scripts/eks/lifecycle.py`)에 새 주소를 추가했다.
 
 ## 반영 순서 (순서가 중요하다)
@@ -29,20 +29,26 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 
 점검 절차와 SQL은 점검 자료 폴더 `drafts/phase3/chat-0006-사전점검-1208/README.md`를 따른다. 그 문서는 작성자가 실제로 실행해 보지 못한 절차라고 밝히고 있으며, 아래도 기동 당일 확인 전까지는 모두 **미확인**이다.
 
-### 1단계: 기동 → 스냅샷 → 읽기 전용 점검 → 이미지 병합 → DB 모드 확인 (values PR 병합 전)
+### 1단계: 기동 → 스냅샷 → 점검 → 접수 차단 → 구 Pod 정리 → 이미지 병합 → DB 모드 확인 (values PR 병합 전)
 
-1. [ ] EKS·RDS 기동. 현재 `main` 그대로(옛 chat 이미지, `CHAT_WORKER_MODE` 미설정=DB)로 올라온다. 옛 이미지가 지금 DB 상태에서 정상 기동하는지는 미확인이다(점검에는 지장 없음). [변경]
+기동 직후 EKS에는 현재 `main`의 **옛 chat API·worker가 떠 있다.** 그대로 두고 이미지 PR을 병합하면 새 마이그레이션(0006)이 적용된 DB에서 옛 코드가 돌고, Argo CD 자동 Sync가 옛 Pod를 다시 만들 수도 있다. 그래서 이미지 병합 전에 접수를 막고 구 Pod를 정리한다.
+
+1. [ ] EKS·RDS 기동. 옛 이미지가 지금 DB 상태에서 정상 기동하는지는 미확인이다(점검에는 지장 없음). [변경]
 2. [ ] **EC2 dev 영향 확인(0006 적용 전)**: EKS dev와 EC2 dev는 같은 DB를 쓴다. `0006_multi_conversations`는 `chat.conversations`에 `title` 열을 추가·필수로 만들고 (`actor_id`, `persona_id`) 유일 제약을 없앤다. EC2 dev에 chat이 떠 있지 않은지 확인하고, 있으면 0006 전에 멈춘다. 옛 코드의 EC2 dev chat이 이 변경으로 깨지는지는 chat 담당 확인 전까지 미확인이다. [읽기]
-3. [ ] **RDS 수동 스냅샷**(이름 예: `ureka-pre-chat0006-20261209`), 상태 `available`. RDS가 꺼진 상태에서 되는지는 미확인(안 되면 기동 후). 스냅샷은 인스턴스 전체이며 복원은 운영자가 따로 판단한다. [변경]
+3. [ ] **RDS 수동 스냅샷**(이름 예: `ureka-pre-chat0006-20261209`), 상태 `available`. RDS가 꺼진 상태에서 되는지는 미확인(안 되면 기동 후). [변경]
+   - 스냅샷 **이후** 들어온 요청·대화는 스냅샷에 없다. 스냅샷 뒤에 접수를 허용하면, 롤백으로 스냅샷에서 되돌릴 때 그 데이터가 복구 지점에 없다. 그래서 4번 이후에는 신규 접수를 막는다.
 4. [ ] **읽기 전용 사전 점검**(점검 자료의 SQL과 판정표): revision이 `0004_rating_eligibility` 또는 `0005_chat_outbox`, 제약·트리거 존재, 대화 수, 연결이 EKS 파드뿐. 하나라도 어긋나면 이미지 병합을 중단한다. [읽기]
-5. [ ] **chat 이미지 PR 병합**: PreSync Job이 `0005_chat_outbox`·`0006_multi_conversations`를 적용한다. alembic 버전이 `0006_multi_conversations`이고 `chat.chat_outbox`·`chat.sqs_metrics`가 있다. [읽기]
-6. [ ] chat·chat-worker가 `CHAT_WORKER_MODE=db`(기본값)로 Ready, 이미지 digest가 chat#66 승격 값이고 두 workload가 같다. [읽기]
-7. [ ] DB 방식 기본 동작(채팅 1건 접수→결과, 기존 대화 제목, 새 대화, SSE)과 부하 시험 정상. [읽기]
-8. [ ] 큐·DLQ·IAM 역할이 만들어졌다(A절). [읽기]
+5. [ ] **EC2·EKS dev 신규 접수 차단**(B절 1단계의 스위치 등). [변경]
+6. [ ] **기존 요청 종료 확인**: 처리 중(`PROCESSING`) 요청 0건(B절 2단계 SQL의 첫 줄). 남으면 기다린다. [읽기]
+7. [ ] **구 chat API·worker 중지 + 재생성 방지**: 방법은 **정해야 함**(미결정). 후보(제안, 미검증): chat 앱(`ureka-chat-eks-dev`)의 Argo 자동 Sync를 잠시 끄고 구 Deployment 두 개를 0으로 줄인 뒤 이미지 PR을 병합 → 수동 Sync로 PreSync(마이그레이션)와 새 Pod 기동 → 자동 Sync 복구. dev 앱은 자동 Sync와 selfHeal이 켜져 있어(`argocd/eks/apps/templates/_helpers.tpl`) 자동 Sync를 끄지 않고 Deployment만 0으로 줄이면 되돌려진다. 후보 절차를 실제 Argo CD에서 해 본 적은 없다. [변경]
+8. [ ] **chat 이미지 PR 병합**: PreSync Job이 `0005_chat_outbox`·`0006_multi_conversations`를 적용한다. alembic 버전이 `0006_multi_conversations`이고 `chat.chat_outbox`·`chat.sqs_metrics`가 있다. [읽기]
+9. [ ] **새 API·worker와 클라이언트 확인**: 두 workload가 `CHAT_WORKER_MODE=db`(기본값)로 Ready, 이미지 digest가 chat#66 승격 값이고 같다. 프런트·API 클라이언트가 새 API(0006 이후 대화 생성·요청/응답 형식)와 맞는지 확인한다. [읽기]
+10. [ ] **제한된 DB 모드 시험**: 접수를 막은 상태에서 허용된 시험 요청만으로 기본 동작(채팅 1건 접수→결과, 기존 대화 제목, 새 대화, SSE)을 확인한다. 부하 시험은 접수 재개 범위를 정한 뒤에 한다. [읽기]
+11. [ ] 큐·DLQ·IAM 역할이 만들어졌다(A절). [읽기]
 
-### 2단계: 신규 접수 차단과 0건 확인
+### 2단계: SQS 전환 전 0건 확인
 
-- [ ] 신규 채팅 요청 차단(B절 1단계). EC2 dev 쪽 유입·worker도 같이 멈춘다. [변경]
+- [ ] 신규 접수는 1단계 5번에서 이미 막혀 있다(시험 중 풀었다면 다시 막는다. EC2 dev 유입·worker 포함). [변경]
 - [ ] 처리 중 요청 0건, 미발행 outbox 0건(B절 2단계 SQL). 남으면 전환하지 않는다.
 
 ### 3단계: API·worker를 함께 SQS 모드로
@@ -88,7 +94,9 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 - 정상 롤백: values PR을 되돌려(`CHAT_WORKER_MODE`를 `db`로) 병합하고, B의 1~3단계와 같은 순서·같은 0건 기준을 적용한다.
 - 긴급 SQS → DB 롤백은 docs#117 4번 예외 절차를 따른다(운영자 승인 필요). DB → SQS 방향에는 적용하지 않는다.
 - 0005는 테이블 추가라 DB 방식 이미지도 그대로 동작하지만, chat은 0003 이후 옛 이미지로 돌아갈 수 없다. 이미지는 이전 승인 이미지로만 되돌린다.
-- **이미지까지 되돌릴 때**(0006·0005 이전 이미지)는 옛 이미지의 마이그레이션 Job이 새 버전을 몰라 실패하므로 `0006_multi_conversations` → `0005_chat_outbox` → `0004_rating_eligibility` 순서의 downgrade가 먼저 필요하다(0005는 두 표 삭제, 0006은 대화 제약·제목 열 되돌림이라 대화가 여러 개 생겼다면 데이터 확인이 필요하며 chat 담당과 정한다). 순서: 신규 접수 중지 → 진행 중 요청 종료 확인 → API·worker 중지 → dev DB 대상 재확인 → 새 이미지로 downgrade(명령에는 줄임말이 아니라 revision ID를 쓴다) → API·worker 이미지 동시 복원 → 정상 확인 뒤 접수 재개. SQS를 켠 뒤라면 대기 중인 outbox도 사라지므로 B의 0건 확인을 먼저 한다.
+- **이미지까지 되돌릴 때**(0006·0005 이전 이미지)는 옛 이미지의 마이그레이션 Job이 새 버전을 몰라 실패하므로 `0006_multi_conversations` → `0005_chat_outbox` → `0004_rating_eligibility` 순서의 downgrade가 먼저 필요하다(0005는 두 표 삭제). 순서: 신규 접수 중지 → 진행 중 요청 종료 확인 → API·worker 중지 → dev DB 대상 재확인 → 새 이미지로 downgrade(명령에는 줄임말이 아니라 revision ID를 쓴다) → API·worker 이미지 동시 복원 → 정상 확인 뒤 접수 재개. SQS를 켠 뒤라면 대기 중인 outbox도 사라지므로 B의 0건 확인을 먼저 한다.
+- **0006 downgrade 실패 가능성**: 0006은 (`actor_id`, `persona_id`) 유일 제약을 없애므로, 같은 회원·페르소나에 대화가 여러 개 생긴 뒤에는 downgrade가 유일 제약을 복원하는 단계에서 실패한다. 이때는 새 스키마와 호환되는 이미지를 유지하거나 복구하는 쪽, 또는 검증된 백업 복원 중 무엇을 할지 운영자가 정한다. 별도 승인과 백업 없이 대화를 삭제하거나 병합하지 않는다.
+- **RDS 스냅샷은 제자리 복원에 쓰지 않는다.** 스냅샷은 인스턴스 전체(dev·prod DB 모두)라서 그 인스턴스로 복원하면 prod DB도 스냅샷 시점으로 돌아간다. 새 인스턴스로 복원해 필요한 데이터만 옮기는 방식을 운영자가 판단한다. 스냅샷 이후의 데이터는 복구 지점에 없다.
 
 ### E. 끝낼 때
 
