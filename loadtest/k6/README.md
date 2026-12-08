@@ -91,7 +91,7 @@ docker compose -f compose.yml -f /tmp/k6-override.yml up -d ureka-chat chat-work
 
 ## 결정 2: LLM 비용은 "횟수"로 막는다
 
-추천 1번·채팅 1번은 LLM 호출 1번이다. 보통 부하 시험처럼 "2분 동안 계속"으로 돌리면 몇 번 불릴지 알 수 없다. 그래서:
+추천 1번·채팅 1번은 LLM 호출 1번이다. 정확히는 chat이 recommend 서비스를 부르고, recommend가 LLM(Gemini)을 부른다(chat `rag_result.py` → `/internal/v1/recommendations`). 대본은 이것을 "유료 요청 1번"으로 세고, recommend 안에서 LLM을 몇 번 부르는지는 세지 않는다. 추천·채팅 숫자가 나쁘면 chat과 함께 recommend도 본다. 보통 부하 시험처럼 "2분 동안 계속"으로 돌리면 몇 번 불릴지 알 수 없다. 그래서:
 
 0. 호출 1번의 종류는 셋이다: 추천, 채팅, 페르소나 만들기.
 1. **기본 실행은 LLM을 부르지 않는다.** `SCENARIOS`에 `recommend`·`chat`·`limit`을 직접 적어야 돈다.
