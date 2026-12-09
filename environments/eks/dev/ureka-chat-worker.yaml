@@ -4,16 +4,11 @@
 # 레지스트리 주소(계정 ID 포함)는 Git에 쓰지 않고 root 앱이 image.registry로 넣는다(scripts/eks/register_root_app.py).
 # DB: Service postgres → EC2 dev와 같은 RDS의 dev 논리 DB·계정(environments/eks/dev/data). 비밀값은 #63 ExternalSecret이 같은 이름·키로 만든다.
 
-# 임시 중지(12/09 DB 사전 점검용): chat 0006(멀티 대화)은 구 API와 호환되지 않아, 점검과 백업을 마칠 때까지 구 Pod를 띄우지 않는다.
-# Git이 정한 상태라 Argo CD self-heal과 충돌하지 않는다. chat 이미지 승격 PR이 이 값을 지워 원래 수(1)로 되돌린다.
-# 이 줄이 남아 있으면 새 이미지로 올라가도 Pod가 0개다. 이미지 승격 PR에서 반드시 제거할 것.
-replicaCount: 0
-
 image:
   requireRegistry: true
   repository: ureka/chat
-  tag: sha-e25b6b955bb7861d97ce64a7aa4de20748839504
-  digest: sha256:11eb24c68e5c18891968a5cfadb6fe1279a70e8fe5ce09b2149a75d9312b12e4
+  tag: sha-4d58abd62599b1a6e225c9a992cc2b93cf5d4bf4
+  digest: sha256:942babe4f75342f79a7e43131c5d6e2bb7cd50308efc95d52b15a57748127b50
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
