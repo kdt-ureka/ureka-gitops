@@ -7,9 +7,9 @@
 image:
   requireRegistry: true
   repository: ureka/content
-  # content main 4790011: V15(국가 기준정보, ingest 적재 FK 전제)~V18(매핑 버전), 선택형 JVM 지표(#42, 이 환경은 꺼짐).
-  tag: sha-22795467c10490080be248576523fc804cced6e3
-  digest: sha256:f0be88eb2149c58ebecc8b0ca8030768bb4c6465d57ed8f811acd9546124871a
+  # content main fb876fb: V26~V30(검색 함수 v2 수정·v3·nested loop 끄기, 선호 국가, 클릭 취향), 상세 situations.
+  tag: sha-fb876fbbbad6c501387bd335cc852c2a94d42101
+  digest: sha256:482e390a72c2fa4724cfb06ab1463c0d7722c9b34d0b6f42c59850fc3c7ef749
   pullPolicy: IfNotPresent
 
 # JVM: limit 768Mi + base의 -Xmx256m(EC2 dev와 같은 값). EKS에서 kubectl top으로 다시 잰다.
