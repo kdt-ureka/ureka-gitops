@@ -1,0 +1,5 @@
+[
+  { "loginId": "k6user01", "password": "<시험 계정 비밀번호>" },
+  { "loginId": "k6user02", "password": "<시험 계정 비밀번호>" },
+  { "loginId": "k6limit01", "password": "<시험 계정 비밀번호>", "use": "limit" }
+]
