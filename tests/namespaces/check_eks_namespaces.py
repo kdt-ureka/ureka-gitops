@@ -134,9 +134,10 @@ def pod_spec(obj: dict) -> dict:
     return obj["spec"]["template"]["spec"]
 
 
-def surge_pods(obj: dict) -> int:
+def surge_pods(obj: dict, replicas: int | None = None) -> int:
     """배포 중 잠시 더 뜨는 파드 수. 렌더링된 전략을 읽는다(값이 없으면 Kubernetes·Argo Rollouts 기본값)."""
-    replicas = int(obj["spec"].get("replicas", 1))
+    if replicas is None:
+        replicas = int(obj["spec"].get("replicas", 1))
     strategy = obj["spec"].get("strategy") or {}
     if obj["kind"] == "Rollout":
         # 트래픽 라우팅 없는 canary: canary.maxSurge 기본 25%(올림). 새 파드가 먼저 뜬 뒤 옛 파드를 줄인다.
@@ -150,6 +151,12 @@ def surge_pods(obj: dict) -> int:
     return int(surge)
 
 
+def hpa_max_replicas(objs: list[dict]) -> dict[tuple[str, str], int]:
+    """HPA 대상은 최대 개수까지 늘 수 있으므로 그 값으로 센다."""
+    return {(o["spec"]["scaleTargetRef"]["kind"], o["spec"]["scaleTargetRef"]["name"]): int(o["spec"]["maxReplicas"])
+            for o in objs if o.get("kind") == "HorizontalPodAutoscaler"}
+
+
 def workload_usage(workloads: list[dict], limitrange: dict) -> tuple[Usage, Usage, set[str]]:
     """평상시와 최대 사용량.
 
@@ -159,13 +166,14 @@ def workload_usage(workloads: list[dict], limitrange: dict) -> tuple[Usage, Usag
     """
     steady, peak = Usage(), Usage()
     names = set()
+    hpa_max = hpa_max_replicas(workloads)
     for obj in workloads:
         kind = obj.get("kind")
         if kind in ("Deployment", "Rollout"):
             names.add(obj["metadata"]["name"])
-            replicas = int(obj["spec"].get("replicas", 1))
+            replicas = hpa_max.get((kind, obj["metadata"]["name"]), int(obj["spec"].get("replicas", 1)))
             steady.add_pod(pod_spec(obj), replicas, limitrange)
-            peak.add_pod(pod_spec(obj), replicas + surge_pods(obj), limitrange)
+            peak.add_pod(pod_spec(obj), replicas + surge_pods(obj, replicas), limitrange)
         elif kind == "Job":
             # Argo CD PreSync 마이그레이션 Job은 배포 중에만 있다(최대치에만 넣는다).
             peak.add_pod(pod_spec(obj), 1, limitrange)

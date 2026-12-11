@@ -70,6 +70,9 @@ spec:
     # chat 마이그레이션 Job(PreSync 훅)
     - group: batch
       kind: Job
+    # 서비스 Pod 수 자동 조절(charts/ureka-backend autoscaling)
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
     # auth 카나리(Argo Rollouts, argocd/eks/argo-rollouts-app.yaml)
     - group: argoproj.io
       kind: Rollout

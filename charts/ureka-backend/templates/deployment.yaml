@@ -16,7 +16,10 @@ metadata:
   labels:
     {{- include "ureka-backend.labels" . | nindent 4 }}
 spec:
+  {{- /* HPA를 켜면 개수는 HPA가 정한다. 여기서 정하면 Argo CD 자동 동기화가 되돌린다. */}}
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
   {{- if .Values.rollout.enabled }}
   strategy:
     canary:

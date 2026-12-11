@@ -10,7 +10,7 @@ resource "aws_eks_addon" "cni" {
   depends_on                  = [aws_iam_role_policy_attachment.addon]
 }
 resource "aws_eks_addon" "runtime" {
-  for_each                    = toset(["coredns", "kube-proxy", "aws-ebs-csi-driver"])
+  for_each                    = toset([for name in ["coredns", "kube-proxy", "aws-ebs-csi-driver", "metrics-server"] : name if var.addon_versions[name] != null])
   cluster_name                = aws_eks_cluster.this.name
   addon_name                  = each.value
   addon_version               = var.addon_versions[each.value]
