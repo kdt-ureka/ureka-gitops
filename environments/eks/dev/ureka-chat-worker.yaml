@@ -19,3 +19,8 @@ resources:
   limits:
     cpu: 500m
     memory: 384Mi
+
+# gitops#53: EKS dev는 SQS로 전달한다(prod는 DB 방식 유지). api와 worker는 같은 값이어야 한다(scripts/check-charts.sh가 확인).
+# 큐 주소·IRSA 역할은 계정 ID가 있어 root 앱이 넣는다(argocd/eks/apps environments[].chatSqs). 큐는 infra/environments/eks/sqs.tf.
+envOverrides:
+  CHAT_WORKER_MODE: sqs

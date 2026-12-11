@@ -51,6 +51,27 @@ class Mutations(unittest.TestCase):
         self.obj(apps, "AppProject", "ureka-eks-prod")["spec"]["namespaceResourceWhitelist"].append({"group": "", "kind": "Secret"})
         self.assertTrue(m.check_projects(apps))
 
+    def test_service_account_allowed_only_in_dev_project(self):
+        # chat SQS(IRSA)용 ServiceAccount: dev 프로젝트는 허용, prod는 허용하면 실패
+        sa = {"group": "", "kind": "ServiceAccount"}
+        apps = self.apps_copy()
+        for p in apps:
+            if p["kind"] == "AppProject" and p["metadata"]["name"] == "ureka-eks-prod":
+                p["spec"]["namespaceResourceWhitelist"].append(sa)
+        self.assertTrue(any("ureka-eks-prod" in e for e in m.check_projects(apps)))
+
+    def test_rendered_service_account_must_be_in_project_whitelist(self):
+        # 렌더된 ServiceAccount가 프로젝트 허용 목록에 없으면 Sync가 거절되므로 실패해야 한다
+        svc = copy.deepcopy(self.svc["dev"])
+        self.assertTrue(any(o["kind"] == "ServiceAccount" for o in svc))
+        apps = self.apps_copy()
+        for p in apps:
+            if p["kind"] == "AppProject" and p["metadata"]["name"] == "ureka-eks-dev":
+                p["spec"]["namespaceResourceWhitelist"] = [
+                    w for w in p["spec"]["namespaceResourceWhitelist"] if w["kind"] != "ServiceAccount"]
+        self.assertTrue(m.check_kinds(apps, {("service", "dev"): svc}))
+        self.assertEqual(m.check_kinds(self.apps, {("service", "dev"): svc}), [])
+
     def test_env_project_with_cluster_resources_fails(self):
         apps = self.apps_copy()
         self.obj(apps, "AppProject", "ureka-eks-dev")["spec"]["clusterResourceWhitelist"] = [{"group": "", "kind": "Namespace"}]

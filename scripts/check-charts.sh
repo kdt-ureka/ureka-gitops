@@ -111,6 +111,41 @@ for apps in argocd/ec2/apps argocd/eks/apps; do
     grep -v -e '^---$' -e '^$' | sed 's#^\.\./\.\./##' | sort -u)
   echo "applications: $(printf '%s\n' "$rendered" | yq ea '[.metadata.name] | join(" ")' -)"
 done
+# chat 전달 방식(gitops#53, docs#117): api와 worker는 같은 모드여야 하고, sqs면 root 앱이 둘 다에 큐 주소·IRSA 역할을 넣어야 한다(반대로 db면 넣지 않는다).
+chat_mode() { # 환경 values 폴더, 릴리스(chat|chat-worker)
+  helm template "$2" charts/ureka-backend -f "environments/base/ureka-$2.yaml" -f "$1/ureka-$2.yaml" --set "image.registry=${test_registry}" |
+    yq ea 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "CHAT_WORKER_MODE") | .value' -
+}
+chat_params() { # 환경 이름, 릴리스 → root 앱이 그 릴리스에 넣는 sqs 관련 파라미터 이름(정렬)
+  helm template root argocd/eks/apps --set "ecrRegistry=${test_registry}" |
+    yq ea "select(.metadata.name == \"ureka-chat-eks-${1}\") | .spec.sources[] | select(.helm.releaseName == \"${2}\") | .helm.parameters[].name" - |
+    grep -E '^(envOverrides\.CHAT_SQS_QUEUE_URL|serviceAccount\.)' | sort | paste -sd, - || true
+}
+for envdir in environments/eks/*/; do
+  envdir="${envdir%/}"; env="$(basename "$envdir")"
+  if [ -f "${envdir}/ureka-chat.yaml" ] || [ -f "${envdir}/ureka-chat-worker.yaml" ]; then
+    { [ -f "${envdir}/ureka-chat.yaml" ] && [ -f "${envdir}/ureka-chat-worker.yaml" ]; } ||
+      { echo "::error file=${envdir}::chat 또는 chat-worker values 한쪽이 없다(모드 일치를 확인할 수 없다)"; status=1; continue; }
+  else
+    continue
+  fi
+  echo "== chat 전달 방식 (${env})"
+  api_mode="$(chat_mode "$envdir" chat)"; worker_mode="$(chat_mode "$envdir" chat-worker)"
+  if [ "$api_mode" != "$worker_mode" ] || ! [[ "$api_mode" =~ ^(db|sqs)$ ]]; then
+    echo "::error file=${envdir}::chat api(${api_mode:-없음})와 worker(${worker_mode:-없음})의 CHAT_WORKER_MODE가 다르거나 db·sqs가 아니다"; status=1
+  fi
+  # SQS는 dev 전용이다(prod는 DB 방식 유지).
+  if [ "$env" != dev ] && [ "$api_mode" = sqs ]; then
+    echo "::error file=${envdir}::SQS 모드는 dev에서만 쓴다(${env}의 CHAT_WORKER_MODE가 sqs)"; status=1
+  fi
+  want=""; [ "$api_mode" = sqs ] && want="envOverrides.CHAT_SQS_QUEUE_URL,serviceAccount.create,serviceAccount.roleArn"
+  for release in chat chat-worker; do
+    got="$(chat_params "$env" "$release")"
+    [ "$got" = "$want" ] || { echo "::error file=${envdir}::${release}: 모드 ${api_mode}인데 root 앱 sqs 파라미터가 맞지 않다(기대 '${want}', 실제 '${got}'; argocd/eks/apps/values.yaml chatSqs 확인)"; status=1; }
+  done
+  echo "mode: ${api_mode}"
+done
+
 # root 앱 파일(Git)은 레지스트리 빈칸이어야 한다(등록 도구가 메모리에서만 채운다).
 for root in argocd/ec2/root-app.yaml argocd/eks/root-app.yaml; do
   [ "$(yq '.spec.source.helm.parameters[] | select(.name == "ecrRegistry") | .value' "$root")" = "" ] ||
@@ -123,16 +158,26 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 to_jsonl() { yq ea -o=json -I=0 'select(. != null)' -; }
 helm template root argocd/eks/apps --set "ecrRegistry=${test_registry}" | to_jsonl > "$work/apps.jsonl"
-render_services() { # 환경 values 폴더, 네임스페이스
+root_render="$(helm template root argocd/eks/apps --set "ecrRegistry=${test_registry}")"
+app_params() { # 네임스페이스, 릴리스 → root 앱이 그 릴리스에 넣는 helm 파라미터를 --set 인자로(프로젝트 허용 범위 대조가 실제 배포 자원을 보게 한다)
+  printf '%s\n' "$root_render" |
+    yq ea -r "select(.kind == \"Application\" and .spec.destination.namespace == \"${1}\") | .spec.sources[] | select(.helm.releaseName == \"${2}\") | .helm.parameters[] | .name + \"=\" + .value" -
+}
+render_services() { # 환경 values 폴더, 네임스페이스, [root 앱 파라미터 반영 여부]
   for base in environments/base/ureka-*.yaml; do
     file="$(basename "$base")"
     [ -f "$1/${file}" ] || continue
-    helm template "${file%.yaml}" charts/ureka-backend -n "$2" -f "$base" -f "$1/${file}" --set "image.registry=${test_registry}"
+    set_args=(--set "image.registry=${test_registry}")
+    if [ "${3:-}" = root-params ]; then
+      set_args=()
+      while IFS= read -r param; do [ -n "$param" ] && set_args+=(--set "$param"); done < <(release="${file%.yaml}"; app_params "$2" "${release#ureka-}")
+    fi
+    helm template "${file%.yaml}" charts/ureka-backend -n "$2" -f "$base" -f "$1/${file}" ${set_args[@]+"${set_args[@]}"}
   done | to_jsonl
 }
 render_services environments/ec2/dev dev > "$work/ec2-svc.jsonl"
 for env in dev prod; do
-  render_services "environments/eks/${env}" "$env" > "$work/${env}-svc.jsonl"
+  render_services "environments/eks/${env}" "$env" root-params > "$work/${env}-svc.jsonl"
   kubectl kustomize "environments/eks/${env}/data" | to_jsonl > "$work/${env}-data.jsonl"
   if [ -d "environments/eks/${env}/namespace" ]; then
     kubectl kustomize "environments/eks/${env}/namespace" | to_jsonl > "$work/${env}-namespace.jsonl"

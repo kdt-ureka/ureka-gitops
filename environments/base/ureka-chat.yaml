@@ -70,6 +70,12 @@ env:
     value: gemini-3.1-flash-lite
   - name: AI_MAX_ATTEMPTS
     value: "3"
+  # 전달 방식(docs#117). 기본 db(DB 폴링). EKS dev만 sqs로 덮어쓴다(envOverrides). api와 worker는 같은 값이어야 한다.
+  - name: CHAT_WORKER_MODE
+    value: db
+  # sqs 모드의 큐 주소. 계정 ID가 있어 Git에 쓰지 않고 root 앱이 envOverrides로 넣는다(argocd/eks/apps).
+  - name: CHAT_SQS_QUEUE_URL
+    value: ""
 # 마이그레이션 Job(Argo CD PreSync 훅 ureka-chat-migrate). api values에만 둔다(worker에는 두지 않는다).
 migration:
   enabled: true
