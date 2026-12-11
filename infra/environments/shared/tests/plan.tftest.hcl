@@ -130,6 +130,23 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = module.service_ecr["agent"].aws_ecr_repository.this
+  override_during = plan
+  values = {
+    arn            = "arn:aws:ecr:ap-northeast-2:123456789012:repository/ureka/agent"
+    repository_url = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/ureka/agent"
+  }
+}
+
+override_resource {
+  target          = module.ecr_publisher["agent"].aws_iam_role.publisher
+  override_during = plan
+  values = {
+    arn = "arn:aws:iam::123456789012:role/ureka-agent-ecr-publisher"
+  }
+}
+
 variables {
   allowed_account_ids = ["123456789012"]
 }
@@ -138,12 +155,12 @@ run "one_repository_and_role_per_service" {
   command = plan
 
   assert {
-    condition     = length(module.service_ecr) == 7 && length(module.ecr_publisher) == 7
-    error_message = "Expected one ECR repository and one publisher role for each of the 7 services."
+    condition     = length(module.service_ecr) == 8 && length(module.ecr_publisher) == 8
+    error_message = "Expected one ECR repository and one publisher role for each of the 8 services."
   }
 
   assert {
-    condition     = toset(keys(module.service_ecr)) == toset(["auth", "chat", "content", "ops", "recommend", "frontend", "ingest"])
+    condition     = toset(keys(module.service_ecr)) == toset(["auth", "chat", "content", "ops", "recommend", "frontend", "ingest", "agent"])
     error_message = "Unexpected service set."
   }
 }
@@ -244,7 +261,7 @@ run "push_policy_is_exact_and_scoped" {
 
   # 서비스마다 저장소 ARN이 달라야 한다(override가 겹치면 위 검사가 의미 없어진다).
   assert {
-    condition     = length(toset([for k, m in module.service_ecr : m.repository_arn])) == 7
+    condition     = length(toset([for k, m in module.service_ecr : m.repository_arn])) == 8
     error_message = "Each service must have a unique ECR repository ARN."
   }
 
