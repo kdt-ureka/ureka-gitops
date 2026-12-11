@@ -7,8 +7,9 @@
 image:
   requireRegistry: true
   repository: ureka/chat
-  tag: sha-d98e2baee3629626e146582100d3c59889746fde
-  digest: sha256:592f6256f51d6160800578332534956314dfe16a6e9b21a1e162ff6658703dfe
+  # chat main edb39ab: DB 연결 풀, SSE 조회 0.5초, 관심 없음·선호 국가 저장, agent 호출 어댑터. 새 전송 스위치는 기본 꺼짐. 마이그레이션 없음.
+  tag: sha-edb39abaaccf8aa8a115f738832b783d0e041c40
+  digest: sha256:a1644e62c2b3d9cf3d4b9b0f69ee9a1b9cdc2c364977ad26d6e2d9126aee17a2
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
