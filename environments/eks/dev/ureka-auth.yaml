@@ -28,3 +28,16 @@ rollout:
   steps:
     - setWeight: 50
     - pause: {}
+
+# 부하 때 상태 확인이 1초를 넘겨 재시작·제외되지 않게 제한만 늘린다(주기·실패 횟수는 차트 기본값).
+probes:
+  liveness:
+    httpGet: {path: /healthz, port: http}
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    httpGet: {path: /readyz, port: http}
+    periodSeconds: 5
+    failureThreshold: 3
+    timeoutSeconds: 3

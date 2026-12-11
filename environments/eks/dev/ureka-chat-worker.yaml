@@ -14,8 +14,11 @@ image:
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
 resources:
   requests:
-    cpu: 200m
+    cpu: 100m # 2개로 늘려도 dev Quota 안에 들도록 낮춤(LLM 응답 대기가 대부분)
     memory: 128Mi
   limits:
     cpu: 500m
     memory: 384Mi
+
+# worker는 Pod당 한 번에 한 건을 처리한다. CPU로는 대기 작업을 알 수 없어 개수를 고정한다.
+replicaCount: 2

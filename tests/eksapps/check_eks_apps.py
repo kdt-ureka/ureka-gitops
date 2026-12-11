@@ -258,8 +258,9 @@ def check_shape(env, svc):
         replicas = o["spec"].get("replicas", 1)
         # chat 두 앱만 dev에서 잠시 0개를 허용한다(0006 마이그레이션 전 DB 점검 동안 구 Pod를 띄우지 않기 위함).
         paused_ok = replicas == 0 and name in DEV_PAUSABLE
-        if env == "dev" and replicas != 1 and not paused_ok:
-            errors.append(f"dev: {name} replicas={replicas}(dev는 모두 1, chat·chat-worker만 잠시 0 허용)")
+        fixed_two = replicas == 2 and name == "ureka-chat-worker"
+        if env == "dev" and replicas != 1 and not paused_ok and not fixed_two:
+            errors.append(f"dev: {name} replicas={replicas}(dev는 모두 1, chat-worker만 2, chat·chat-worker는 잠시 0 허용)")
     if env == "prod" and auth and auth["spec"].get("replicas") != 2:
         errors.append("prod: auth는 2개(50% 카나리)여야 한다")
     for o in workloads(svc):
@@ -280,9 +281,9 @@ def pod_req(o):
     return cpu, mem, lcpu, lmem
 
 
-def surge(o):
+def surge(o, replicas=None):
     """롤링 업데이트 때 더 뜨는 파드 수(#62 검사기와 같은 방식: 렌더된 strategy를 읽는다)."""
-    n = o["spec"].get("replicas", 1)
+    n = o["spec"].get("replicas", 1) if replicas is None else replicas
     if o["kind"] == "Rollout":
         return max(1, math.ceil(n * 0.25))
     strategy = o["spec"].get("strategy") or {}
@@ -302,9 +303,13 @@ def check_quota(env, svc, data, ns_objs):
     hard = quota[0]["spec"]["hard"]
     tot = [0, 0.0, 0, 0.0]
     pods = 0
+    # HPA 대상은 최대 개수까지 늘 수 있으므로 그 값으로 센다.
+    hpa_max = {(h["spec"]["scaleTargetRef"]["kind"], h["spec"]["scaleTargetRef"]["name"]): h["spec"]["maxReplicas"]
+               for h in svc if h.get("kind") == "HorizontalPodAutoscaler"}
     for o in workloads(svc) + workloads(data):
         r = pod_req(o)
-        n = 1 if o["kind"] == "Job" else o["spec"].get("replicas", 1) + surge(o)
+        top = hpa_max.get((o["kind"], o["metadata"]["name"]), o.get("spec", {}).get("replicas", 1))
+        n = 1 if o["kind"] == "Job" else top + surge(o, top)
         tot = [a + b * n for a, b in zip(tot, r)]
         pods += n
     errors = []

@@ -60,12 +60,13 @@ kind(1.36.1)는 시험용 Pod로만 확인했고, EKS 1.37 호환은 아직 확�
 
 | | dev | prod |
 |---|---|---|
-| requests.cpu / limits.cpu | 1600m / 12 | 1600m / 13 |
-| requests.memory / limits.memory | 5Gi / 9Gi | 5Gi / 9Gi |
-| pods | 20 | 20 |
+| requests.cpu / limits.cpu | 1600m / 15 | 1600m / 13 |
+| requests.memory / limits.memory | 6Gi / 11Gi | 5Gi / 9Gi |
+| pods | 24 | 20 |
 | services.loadbalancers / nodeports | 0 / 0 | 0 / 0 |
 | PVC / 저장 용량 | 2개 / 20Gi (ingest 원본·결과) | 0 |
 
+- dev는 HPA 대상(auth·content·chat 최대 2개)과 chat-worker 2개를 전제로 올렸다. 검사기는 HPA가 있으면 최대 개수로 센다. CPU 요청 상한은 노드 2대 때문에 그대로다. 아래 비율은 올리기 전 prod 기준이다.
 - 동시 갱신 최대치 대비 CPU 요청 94%, 메모리 요청 89%, CPU 상한 96%, 메모리 상한 88%다.
 - 데이터 계층(Redis·Mailpit, #43)도 같은 Quota에 센다. 시험은 `environments/eks/<env>/data`가 있으면 함께 렌더링한다.
   - Recreate 전략이라 배포 중 추가 파드는 없다.
