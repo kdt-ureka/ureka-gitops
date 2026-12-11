@@ -7,8 +7,8 @@
 image:
   requireRegistry: true
   repository: ureka/ops
-  tag: sha-895b3c0daaca2c15f720037c23789c0babcd1f6a
-  digest: sha256:25cf8667f5b857bfeeb29644a983214a418b93372b6523acfea58e871af1fdc3
+  tag: sha-01e07a08daae3bdd1373eea612a86cb55a7c444f
+  digest: sha256:8a070120318e3a6302c4ce272664d0bfb5f92e31e500aa30481a135904aa9045
   pullPolicy: IfNotPresent
 
 # JVM: limit 768Mi + base의 -Xmx256m(EC2 dev와 같은 값). EKS에서 kubectl top으로 다시 잰다.

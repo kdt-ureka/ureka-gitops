@@ -7,9 +7,9 @@
 image:
   requireRegistry: true
   repository: ureka/content
-  # content main fb876fb: V26~V30(검색 함수 v2 수정·v3·nested loop 끄기, 선호 국가, 클릭 취향), 상세 situations.
-  tag: sha-fb876fbbbad6c501387bd335cc852c2a94d42101
-  digest: sha256:482e390a72c2fa4724cfb06ab1463c0d7722c9b34d0b6f42c59850fc3c7ef749
+  # content main 6c76ff5: fb876fb에 내부 인물 이름 조회(GET /internal/v1/people)만 더한 것. 마이그레이션 없음.
+  tag: sha-6c76ff50f049f7288246202d760e4e1abd00d3e5
+  digest: sha256:895f5ea4183f0851f6e4babcce8f45c8e49f84e390d505af64af5fa549084f86
   pullPolicy: IfNotPresent
 
 # JVM: limit 768Mi + base의 -Xmx256m(EC2 dev와 같은 값). EKS에서 kubectl top으로 다시 잰다.
