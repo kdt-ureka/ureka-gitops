@@ -77,7 +77,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: '서비스 평균 응답 시간이 10분간 1초 초과 (히스토그램 지표가 없어 평균 기준)'
-      # kube-state-metrics가 deployments를 수집해야 동작한다(workloads.yaml, rbac.yaml). auth는 Rollout이라 이 두 규칙의 대상이 아니다.
+      # kube-state-metrics가 deployments를 수집해야 동작한다(workloads.yaml, rbac.yaml). Rollout은 아래 RolloutNoReadyPods가 본다.
       - alert: DeploymentReplicasUnavailable
         expr: kube_deployment_status_replicas_available < kube_deployment_spec_replicas
         for: 5m
@@ -90,6 +90,19 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: 'Deployment의 준비된 Pod가 2분간 0개'
+      # Rollout(카나리)용. Rollout 자체는 수집하지 않으므로 이미 모으는 Pod 지표로 본다: ReplicaSet이 만든 Pod 가운데 같은 이름의 Deployment가 없는 것.
+      # 일부만 준비 안 된 경우는 위의 Pod 준비 규칙이 잡는다. Pod가 아예 하나도 없는 경우(0개로 줄임, Quota로 못 만듦)는 여기서 안 잡힌다.
+      - alert: RolloutNoReadyPods
+        expr: |
+          sum by(namespace, rollout) (
+            label_replace(kube_pod_owner{owner_kind="ReplicaSet"}, "rollout", "$1", "owner_name", "(.+)-[^-]+")
+            * on(namespace, pod) group_left() kube_pod_status_ready{condition="true"}
+          ) == 0
+          unless on(namespace, rollout) label_replace(kube_deployment_spec_replicas, "rollout", "$1", "deployment", "(.+)")
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Rollout의 준비된 Pod가 2분간 0개'
       # chat_failed_jobs는 현재 FAILED 행 수(삭제로 줄 수 있는 값)라 증가량 규칙을 두지 않는다. 실제 실패 counter가 생기면 추가한다.
       # chat 지표는 EKS에서 아직 수집하지 않는다(appMetrics.chatEnabled=false). 수집이 켜지기 전에는 울리지 않는다.
       - alert: ChatWorkerBacklogHigh

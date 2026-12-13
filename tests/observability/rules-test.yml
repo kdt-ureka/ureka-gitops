@@ -186,6 +186,41 @@ tests:
       - eval_time: 8m
         alertname: DeploymentNoAvailableReplicas
         exp_alerts: []
+  # Rollout: auth는 Pod 2개가 모두 준비 안 됨(울림), ops는 카나리 새 Pod만 준비 안 됨(조용), content는 Deployment라 위 규칙이 맡음(조용).
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-aaa-1",owner_kind="ReplicaSet",owner_name="ureka-auth-aaa"}'
+        values: '1x10'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-bbb-1",owner_kind="ReplicaSet",owner_name="ureka-auth-bbb"}'
+        values: '1x10'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-aaa-1",condition="true"}'
+        values: '1 1 0x8'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-bbb-1",condition="true"}'
+        values: '0x10'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-aaa-1",owner_kind="ReplicaSet",owner_name="ureka-ops-aaa"}'
+        values: '1x10'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-bbb-1",owner_kind="ReplicaSet",owner_name="ureka-ops-bbb"}'
+        values: '1x10'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-aaa-1",condition="true"}'
+        values: '1x10'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-bbb-1",condition="true"}'
+        values: '0x10'
+      - series: 'kube_pod_owner{namespace="prod",pod="ureka-content-aaa-1",owner_kind="ReplicaSet",owner_name="ureka-content-aaa"}'
+        values: '1x10'
+      - series: 'kube_pod_status_ready{namespace="prod",pod="ureka-content-aaa-1",condition="true"}'
+        values: '0x10'
+      - series: 'kube_deployment_spec_replicas{namespace="prod",deployment="ureka-content"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RolloutNoReadyPods
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: RolloutNoReadyPods
+        exp_alerts:
+          - exp_labels: {namespace: dev, rollout: ureka-auth, severity: critical}
+            exp_annotations:
+              summary: 'Rollout의 준비된 Pod가 2분간 0개'
   # chat 대기열(수집이 켜진 뒤에 의미가 있다). replica 두 개가 같은 값을 내보내도 알림은 하나다.
   - interval: 1m
     input_series:
