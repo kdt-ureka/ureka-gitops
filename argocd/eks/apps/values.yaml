@@ -35,6 +35,10 @@ services:
     releases: [recommend]
   - name: frontend
     releases: [frontend]
+  # envs를 적으면 그 환경에만 앱을 만든다(없으면 모든 환경). lifecycle.py의 SERVICE_ENVS와 같아야 한다.
+  - name: agent
+    releases: [agent]
+    envs: [dev]
 
 # #49: prod ALB 경로는 #64 연결 전까지 닫는다. 실제 CIDR은 Git이 아닌 root Helm parameter로 주입.
 networkPolicy:
