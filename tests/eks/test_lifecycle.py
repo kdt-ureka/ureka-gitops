@@ -305,6 +305,20 @@ class ShutdownPreparation(unittest.TestCase):
             self.live.delete_shutdown_app(lc.INGRESS_APP)
         self.live.run.assert_called_once()
 
+    def test_final_read_still_verifies_uid_and_source(self):
+        name = lc.ROOT_APP
+        recreated = self.app(name, uid='other', deletionTimestamp='now')
+        foreign = self.app(name, deletionTimestamp='now')
+        foreign['spec']['source']['path'] = 'elsewhere'
+        for last in (recreated, foreign):
+            self.live.app = Mock(side_effect=[self.app(name)] * lc.DELETE_ATTEMPTS + [last])
+            self.live.run = Mock(side_effect=SafeError('conflict'))
+            with self.assertRaises(lc.ShutdownPreparationError):
+                self.live.delete_shutdown_app(name)
+        self.live.app = Mock(side_effect=[self.app(name)] * lc.DELETE_ATTEMPTS
+                             + [self.app(name, deletionTimestamp='now')])
+        self.live.delete_shutdown_app(name)
+
     def test_delete_gives_up_after_bounded_attempts(self):
         self.live.app = Mock(return_value=self.app(lc.ROOT_APP))
         self.live.run = Mock(side_effect=SafeError('conflict'))

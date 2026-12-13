@@ -428,7 +428,12 @@ class Live(Operator):
                 continue
         # The last failure may still have been applied; trust only the live object.
         app = self.app(name)
-        if app and not app['metadata'].get('deletionTimestamp'):
+        if not app:
+            return
+        self.check_shutdown_app(name, app)
+        if app['metadata']['uid'] != uid:
+            raise ShutdownPreparationError('삭제 중 같은 이름의 Argo CD 앱이 새로 만들어졌습니다.')
+        if not app['metadata'].get('deletionTimestamp'):
             raise ShutdownPreparationError(
                 f'{name} 삭제가 {DELETE_ATTEMPTS}번 실패했습니다. 상태·권한을 확인한 뒤 같은 명령으로 재개하세요.')
 
