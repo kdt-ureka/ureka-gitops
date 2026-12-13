@@ -137,7 +137,7 @@ EKS를 다시 만들면 Secret도 사라지므로 켤 때마다 한 번 실행�
 | `dev/ureka-auth-metrics` | `METRICS_SCRAPE_TOKEN` | auth Pod | `charts/ureka-backend/templates/deployment.yaml`(`<name>-metrics`) |
 | `dev/ureka-content-metrics` | `METRICS_SCRAPE_TOKEN` | content Pod | 같은 파일 |
 | `dev/ureka-chat-metrics` | `CHAT_METRICS_TOKEN` | chat api Pod | `environments/base/ureka-chat.yaml`의 env(선택 참조). 업무용 `INTERNAL_SERVICE_TOKEN`과 다른 값·다른 Secret |
-| `dev/ureka-recommend-metrics` | `RECOMMEND_METRICS_TOKEN` | recommend Pod | ureka-recommend#116 지표 주소의 전용 토큰. 앱 env와 수집 설정은 아직 없음(후속) |
+| `dev/ureka-recommend-metrics` | `RECOMMEND_METRICS_TOKEN` | recommend Pod | `environments/base/ureka-recommend.yaml`의 env(선택 참조, ureka-recommend#116). 업무용 토큰과 다른 값. 수집은 `recommendEnabled`를 켤 때부터 |
 | `monitoring/ureka-metrics-tokens` | `auth`, `content`, `chat`, `recommend` | Prometheus | `environments/eks/observability/values.yaml`(`appMetrics.tokenSecret`), `charts/ureka-observability/templates/workloads.yaml`(키), `files/prometheus.yml`(auth·content는 `X-Internal-Token`, chat은 `Authorization: Bearer`) |
 
 같은 서비스의 값은 양쪽이 같고, 네 서비스의 값은 서로 다르다. chat은 Prometheus가 `Authorization: Bearer`로 보낸다(ureka-chat#70 이미지부터 읽는다).
@@ -161,14 +161,16 @@ python3 scripts/eks/prepare_metrics_tokens.py delete
   빈 입력·다른 글자·터미널이 아닌 실행(파이프·자동화)은 아무것도 지우지 않고 멈춘다. 건너뛰는 옵션은 없다.
 
 - `monitoring` 네임스페이스는 관측 앱을 처음 Sync할 때 생긴다. 그 전에는 2번이 멈춘다. 네임스페이스를 먼저 만들어 두거나(승인된 절차), chat 수집을 끈 채 관측을 먼저 올린 뒤 Secret을 만든다.
-- **순서(기동 때 처음부터 5개로):** `create`(5개) → `check`("준비됨"과 서비스별 "양쪽 같음" 모두) → 그다음 관측 Sync. 이 PR의 `chatEnabled`는 꺼져 있어, chat 수집을 켜는 PR이 나가기 전에는 collector의 chat 키가 없어도 Prometheus는 뜬다.
+- **순서(기동 때 처음부터 5개로):** `create`(5개) → `check`("준비됨"과 서비스별 "양쪽 같음" 모두) → 그다음 관측 Sync. EKS는 chat 수집이 켜져 있어 collector의 chat 키가 필수다. recommend 수집(`recommendEnabled`)은 꺼져 있어 recommend 키는 아직 마운트하지 않는다.
 - **구 도구로 3·4개만 만든 클러스터를 5개로 맞출 때:** `create`는 하나라도 있으면 멈춘다. `check`로 상태를 보고, 승인을 받아 `create --recreate`(auth·content Pod 재시작이 따르고 auth는 카나리 승인이 걸린다) → `check` → auth·content·chat Pod 재시작 → 관측 Sync 순서로 한다. **chat 수집을 켜는 PR(`chatEnabled: true`)을 Sync하기 전에 collector에 chat 키가 있고 양쪽 값이 같은지 먼저 확인한다.** 없으면 새 Prometheus Pod가 필수 볼륨(chat 키)을 마운트하지 못해 auth·content 수집과 규칙 평가까지 준비되지 않는다.
+- **recommend 수집을 켜는 순서:** 토큰은 Pod가 뜰 때만 읽는다. `check`로 5개·양쪽 값 일치를 확인 → Secret보다 먼저 뜬 recommend Pod는 다시 띄운다(선택 참조라 빈 값으로 떠 있다) → 지표 주소가 있는 recommend 이미지가 반영됐는지 확인 → 관측 `appMetrics.recommendEnabled`와 `argocd/eks/apps`의 `networkPolicy.metrics.recommendEnabled`를 함께 켠다 → 관측 Sync → Prometheus에서 `up{job="ureka-recommend"}`가 1인지 확인. collector에 recommend 키가 없는데 켜면 새 Prometheus Pod가 마운트에 실패해 다른 수집·알림까지 멈춘다.
+- 두 스위치는 각각 같은 8000 허용 정책을 만든다(합집합). 한쪽만 켜도 길이 열리므로, 끌 때는 둘 다 `false`인지 확인한다.
 - chat Pod가 임시로 0개인 동안(#146)에는 chat 재시작 단계에서 replicas를 임의로 올리지 않는다. 승인된 이미지 승격 순서를 따른다.
 - 재생성은 원자적이지 않다. 새 Pod가 잠깐 Secret 부재로 막힐 수 있다. 실패하면 만든 것과 못 만든 것을 `check`로 확인하고, 완료를 강제하지 않는다.
 - 중간에 실패하면 만든 것과 못 만든 것을 보여 준다. 값은 메모리에만 있어서 이어서 만들 수 없다.
   원인을 고친 뒤 `create --recreate`로 다섯을 지우고 새 값으로 다시 만든다.
 - 앱 지표를 켠 뒤에 `--recreate`나 `delete`를 쓰면, 떠 있는 Pod는 옛 값을 쥐고 있어 수집이 401로 끊긴다.
-  `--recreate` 뒤에는 dev auth·content·chat Pod를 다시 띄운다. `delete` 뒤에는 새 Pod가 Secret이 없어 뜨지 못하므로
+  `--recreate` 뒤에는 dev auth·content·chat·recommend Pod를 다시 띄운다. `delete` 뒤에는 새 Pod가 Secret이 없어 뜨지 못하므로
   앱 지표 스위치를 먼저 끈다.
 - Grafana 관리자 Secret(`ureka-grafana-admin`)은 이 도구가 만들지 않는다.
 
