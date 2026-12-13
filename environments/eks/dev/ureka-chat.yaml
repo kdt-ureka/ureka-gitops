@@ -7,7 +7,7 @@
 image:
   requireRegistry: true
   repository: ureka/chat
-  # chat main ba2877a: 체류시간 Agent 판단·추천 접수 API(#86), 줄거리 찾기 응답 복원(#88). 마이그레이션 0007_agent_browser(PreSync Job). 이전 이미지로 되돌릴 때는 migration.enabled를 꺼야 한다.
+  # chat main ba2877a: 체류시간 Agent 판단·추천 접수 API(#86), 줄거리 찾기 응답 복원(#88). 마이그레이션 0007_agent_browser(PreSync Job). 되돌리기는 gitops#164 본문의 조건을 먼저 확인한다(Job 끄기는 base가 아니라 이 환경 파일에서).
   tag: sha-ba2877a9c1055f7711836c09cf542ca4d5ab8dc2
   digest: sha256:c471908698ed99c2a97307b0ddadf9e7ba0fd45415ba04cf4f661d9e35f14090
   pullPolicy: IfNotPresent
