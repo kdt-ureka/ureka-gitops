@@ -45,6 +45,11 @@ k6 run -e BASE_URL=<대상 주소> -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=c
 
 EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때는 `kubectl port-forward`로 연 주소를 `BASE_URL`에 준다. port-forward는 통로가 좁아서 큰 부하를 걸면 서버가 아니라 통로가 먼저 막힌다. 그래서 port-forward로는 작은 부하만 건다.
 
+**급증(`spike`)·장시간(`soak`)·한계(`stress`) 시험은 어디서 돌릴지 먼저 정한다.** port-forward는 중간에 끊길 수도 있어 30분짜리에 맞지 않는다. 클러스터 안에서 돌리려면 두 가지가 필요하고, 둘 다 아직 없다.
+
+- NetworkPolicy: dev는 기본 차단이고 프론트 8080으로 들어오는 허용이 없다(`charts/ureka-networkpolicy`). k6 Pod → 프론트 허용을 시험 동안만 더한다.
+- 자리: k6 Pod도 노드의 CPU를 쓴다. dev에 두면 dev 한도(CPU 요청 1600m)에도 들어가서, Pod가 늘거나 배포될 때 자리가 모자랄 수 있다. 어디에 둘지 정하고, 서버와 CPU를 다투지 않는지 노드 사용량을 같이 본다.
+
 `SUMMARY_FILE`을 쓰려면 `results/` 폴더를 먼저 만든다(`mkdir -p results`). 이 폴더와 `accounts.json`은 Git에 올라가지 않는다.
 
 ### 옵션 (모두 `-e 이름=값`)
@@ -117,7 +122,7 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 | UF-05 | 채팅으로 추천을 받는다 | `chat` | 페르소나가 있는 계정, 가상 사용자마다 1개 | 횟수 고정: 1명이 3번 | `done` 이벤트로 끝남, 기한 15초 안(p95), 에러율 5% 미만 | chat·chat-worker·recommend Pod, 로그 |
 | UF-06 | 하루 한도를 넘으면 막힌다 | `limit` | `"use": "limit"` 계정 | 1명이 1번 | 한도 뒤 요청이 429 `CHAT_DAILY_LIMIT_EXCEEDED` | 없음 |
 
-- 합격 기준 숫자는 **측정 전에 잡은 값**이다. 근거가 되는 서비스 목표(SLO)가 아직 없다. 12/09 첫 측정 전에 확정하고, 그 뒤에는 12/14~15 재측정까지 바꾸지 않는다(HPA 전과 후를 같은 기준으로 비교하려고). 고칠 곳은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`이다.
+- 합격 기준 숫자는 **측정 전에 잡은 값**이다. 근거가 되는 서비스 목표(SLO)가 아직 없다. 첫 측정 전에 확정하고, 그 뒤 재측정까지 바꾸지 않는다(개선 전과 후를 같은 기준으로 비교하려고). 고칠 곳은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`이다.
 - 회원 가입과 비회원 토큰 발급은 봇 확인 때문에 k6로 돌릴 수 없어 케이스가 없다.
 - 결과 표 위에 실행 이름표(`RUN_LABEL`)와 시작·종료 시각(UTC와 한국 시각)이 나온다. `SUMMARY_FILE`을 주면 결과 파일의 `run`에도 남는다. Grafana에서 같은 구간을 찾고, DB 방식과 SQS 방식, 개선 전과 후를 나란히 놓을 때 쓴다. k6는 사용자 쪽에서 재고 Grafana는 서버 쪽에서 재므로 두 숫자는 비슷하지만 같지 않다.
 - 같은 계정을 여러 가상 사용자가 써도 된다. auth는 로그인할 때마다 토큰 계열을 새로 만들고 기존 것을 끊지 않는다. 로그아웃도 그 로그인의 계열만 끊는다(auth `TokenService`). 그래서 `login`과 `chat`을 같은 계정으로 함께 돌려도 된다. 다만 `chat`은 같은 계정으로 동시에 보내면 409가 나서 가상 사용자마다 계정이 필요하다.
@@ -132,7 +137,38 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 - 한도는 회원당 하루 채팅 30회, 장르 추천 10회(KST 자정에 초기화). 계정 1개로 하루에 그만큼만 돌 수 있다.
 - 여기서 페르소나는 **회원이 온보딩에서 만든 커스텀 페르소나 하나**를 말한다. 시스템 페르소나(렉캉이)는 1차 범위에서 빠졌고(11/13 회의, frontend#54) 대본도 쓰지 않는다. 화면 문구는 '유레카 AI'로 바뀌는 중이다(frontend PR #120, 12/08 기준 병합 전).
 - **추천·채팅은 계정에 페르소나가 있어야 한다.** 없으면 채팅은 404, 추천은 400이 난다. 스크립트가 먼저 확인하고, 없으면 어느 계정인지 알려 주고 그 계정은 부르지 않는다.
-- EKS dev: SQL을 쓰지 않는다. 화면에서 가입하고 추천 설정(페르소나 만들기)까지 끝낸 계정을 `accounts.json`에 적는다. 또는 `CREATE_PERSONA=1`로 k6가 만들게 한다(계정당 LLM 1번).
+- EKS dev: SQL을 쓰지 않는다. 아래 순서로 화면에서 가입한다.
+
+### EKS dev에서 준비하기
+
+dev 메일은 밖으로 나가지 않고 Mailpit에 쌓인다. 그래서 실제 메일 주소가 없어도 된다.
+
+1. 터미널 두 개에서 화면과 메일함을 연다.
+
+   ```bash
+   kubectl --context ureka-eks -n dev port-forward svc/ureka-frontend 8080:80
+   ```
+
+   ```bash
+   kubectl --context ureka-eks -n dev port-forward deploy/mailpit 18025:8025
+   ```
+
+2. `http://localhost:8080`에서 가입한다. 이메일은 `k6user01@example.com`처럼 적는다. 주소는 꼭 `localhost`로 연다(봇 확인 사이트 키가 허용한 주소다. `127.0.0.1`은 허용 목록에 없다).
+3. 인증 코드는 `http://localhost:18025`에서 읽는다. 같은 주소로는 60초 뒤에, 한 IP에서는 1분에 10번까지 보낼 수 있다.
+4. 가입 뒤 취향 설정을 끝낸다. 이때 페르소나가 만들어진다(**LLM 1번**). `browse`·`login`·`chatview`만 돌릴 계정은 건너뛰어도 된다.
+5. 아이디와 비밀번호를 `accounts.json`에 적는다.
+6. `SCENARIOS=login,chatview`를 `smoke`로 돌려 계정이 맞는지 본다(LLM 없음).
+
+필요한 계정 수:
+
+| 돌릴 것 | 계정 |
+|---|---|
+| `browse` | 없어도 된다 |
+| `login`·`chatview` (급증·장시간 포함) | 1개면 된다. 여러 가상 사용자가 같이 쓴다. 2개 이상이면 더 실제에 가깝다 |
+| `recommend`·`chat` | 취향 설정을 끝낸 계정. `chat`은 가상 사용자마다 1개(최대 2명) |
+| `limit` | 취향 설정을 끝낸 전용 계정 1개(`"use": "limit"`) |
+
+EKS를 껐다 켜도 계정은 남는다(DB는 RDS다). EC2 dev와 같은 DB라 거기서 만든 계정도 쓸 수 있다. 시험이 끝나면 화면에서 탈퇴한다.
 
 ### 로컬에서 준비하기 (로컬 전용)
 
@@ -177,12 +213,12 @@ k6 run -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=limit -e LIMIT_MAX_PAID_CALLS
 
 - 401은 에러율에 들어간다. 토큰이 만료되어 다시 로그인한 것이면 "401을 받아 다시 로그인한 횟수"와 숫자가 같다.
 
-- 판정 기준은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`에 있다. **1차 측정 전에 잡은 값**이다. 12/09 첫 측정 전에 확정하고, 그 뒤 재측정(12/14~15)까지 바꾸지 않는다.
+- 판정 기준은 `main.js` 맨 위 `P95_LIMIT_MS`, `P99_LIMIT_MS`, `ERROR_RATE_LIMIT`에 있다. **1차 측정 전에 잡은 값**이다. 첫 측정 전에 확정하고, 그 뒤 재측정까지 바꾸지 않는다.
 - 추천·채팅의 기준 15초는 전체 처리 기한이다. p95 5초는 "측정 목표"라서 표의 p95 값으로 따로 비교한다.
 - 채팅의 응답 시간은 **답변이 다 올 때까지** 걸린 시간이다(k6는 SSE를 끝까지 받은 뒤 한 번에 본다).
 - RPS는 "요청 수 ÷ 전체 실행 시간"이다. DB 방식과 SQS 방식을 비교할 때는 같은 옵션으로 각각 돌린다.
 
-## 부하 중에 서버 쪽에서 볼 곳 (EKS dev, 12/08 gitops main `4af197e` 기준)
+## 부하 중에 서버 쪽에서 볼 곳 (EKS dev, 12/14 gitops main `77bfc71` 기준)
 
 k6 숫자는 "사용자가 느낀 것"만 알려 준다. 병목 위치(#55, docs#78의 완료 기준)는 서버 쪽을 같이 봐야 쓸 수 있다. k6를 돌리는 동안 Grafana를 같은 시간 범위로 열어 둔다.
 
@@ -190,17 +226,18 @@ k6 숫자는 "사용자가 느낀 것"만 알려 준다. 병목 위치(#55, docs
 |---|---|---|
 | 모든 Pod의 CPU·메모리·재시작 (auth, content, chat, chat-worker, recommend 포함) | Grafana "Ureka 서비스 상태" | 된다 (cadvisor·kube-state-metrics) |
 | auth·content 평균 응답 시간, 5xx 비율 | Grafana "Ureka 지연·비용" | 된다 (dev만 수집) |
-| chat 응답 시작 시간, 밀린 작업 수, AI 호출 수·실패율·토큰 | Grafana "Ureka 지연·비용", "Ureka LLM 사용량" | **아직 안 된다.** EKS는 `appMetrics.chatEnabled: false`다(`environments/eks/observability/values.yaml`). gitops#154가 병합되면 된다 |
-| recommend 앱 지표 | 없음 | 수집 설정이 없다. Pod CPU·메모리만 보인다 |
+| chat 응답 시작 시간, 밀린 작업 수, AI 호출 수·실패율·토큰 | Grafana "Ureka 지연·비용", "Ureka LLM 사용량" | 설정은 켜져 있다(`appMetrics.chatEnabled: true`). 토큰 Secret이 있어야 한다(`scripts/eks/README.md`). 켠 뒤 `up{job="ureka-chat"}`가 1인지 본다 |
+| recommend AI 호출·토큰 | Grafana "Ureka LLM 사용량" | 준비는 됐고 꺼져 있다(gitops#169·#170). 켜기 전에는 Pod CPU·메모리만 보인다 |
 | 서비스 로그(에러 내용) | CloudWatch Logs `/ureka/eks/app` (Fluent Bit, gitops#46) | 설정은 있다. 실제로 쌓이는지는 확인하지 않았다 |
 | 요청 추적(trace) | 없음 | Tempo 같은 것이 없다 |
 
 주의할 점:
 
 - Grafana의 응답 시간은 **평균**이다. p95는 k6 표에서 본다. chat의 시간은 "응답 시작까지"이고 SSE가 끝날 때까지가 아니다(`docs/ec2-observability.md`).
-- chat 지표는 12/09 아침 기준으로 꺼져 있다. chat#70이 지표 주소(`/internal/v1/metrics`)를 수집 전용 토큰(`CHAT_METRICS_TOKEN`)으로 열게 바꿨고, gitops#153이 수집 준비를 넣었다. 스위치(`chatEnabled`)는 그 이미지를 올리는 gitops#154에서 켠다. #154가 병합되기 전에 돌린 측정은 채팅 길의 병목을 k6 결과, Pod CPU·메모리, 로그로 본다.
-- **12/09 기동 직후 EKS dev의 chat·chat-worker는 Pod 0개다**(gitops#146, DB 점검 동안 임시). chat 이미지 승격 PR이 병합되어 원래대로 돌아오기 전에는 `chat`·`recommend`·`limit` 장면을 돌릴 수 없다. `browse`·`login`은 그 전에도 돌릴 수 있다.
-- #55 머리말에 "S9에 EKS를 켤지, EC2에서 할지 준혁님 확인 필요"가 남아 있다. 어디서 돌리는지에 따라 `BASE_URL`과 위 표가 달라진다.
+- auth·chat·content는 CPU가 오르면 Pod가 1개에서 2개까지 늘어난다(HPA). 언제 늘었는지 같이 적는다. 늘기 전과 뒤의 숫자를 섞어 읽지 않는다.
+- auth·content는 카나리다. 시험 중에 새 버전이 올라가면 자동 판단이 시작되고 Pod가 하나 더 뜬다. **시험하는 동안에는 이미지 변경 PR을 병합하지 않는다.**
+- dev의 chat은 SQS 방식이다(gitops#149). DB 방식과 비교하려면 `RUN_LABEL`로 어느 방식인지 남긴다.
+- #55 머리말에 "EKS를 켤지, EC2에서 할지 확인 필요"가 남아 있다. 어디서 돌리는지에 따라 `BASE_URL`과 위 표가 달라진다.
 - EKS dev는 공개 주소가 없다. 맥에서 돌리면 port-forward를 거치므로 작은 부하만 건다(위 "실행" 참고).
 
 ## 실제 화면과 다른 점 (12/08, frontend main `c4a1e61` 기준)
