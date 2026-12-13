@@ -8,8 +8,8 @@
 image:
   requireRegistry: true
   repository: ureka/chat
-  tag: sha-f8f2522b95925222f3101a5117ffcf903e6bb8b1
-  digest: sha256:d31c7792a6df9f43f06e65b982aa9536f2a0fd61029752ced0bda01ac5a07eab
+  tag: sha-ba2877a9c1055f7711836c09cf542ca4d5ab8dc2
+  digest: sha256:c471908698ed99c2a97307b0ddadf9e7ba0fd45415ba04cf4f661d9e35f14090
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
