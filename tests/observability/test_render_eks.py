@@ -25,6 +25,10 @@ _spec.loader.exec_module(TOKEN_TOOL)
 def load(path):
     return yaml.safe_load((ROOT / path).read_text())
 
+# 토큰 도구는 recommend 키까지 만들지만, 수집 스위치(recommendEnabled)가 꺼진 동안 Prometheus는 그 키를 마운트하지 않는다.
+# 모든 키를 늘 마운트하면 키 4개짜리 기존 클러스터에서 Prometheus가 뜨지 못한다.
+COLLECTED = [s for s in TOKEN_TOOL.SERVICES if s != 'recommend']
+
 class EksObservability(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -109,7 +113,7 @@ class EksObservability(unittest.TestCase):
         self.assertEqual(chat['kubernetes_sd_configs'][0]['namespaces'], {'names': [APP_NAMESPACE]})
         prometheus = next(d for d in docs if d['kind'] in ('Deployment', 'StatefulSet') and d['metadata']['name'] == 'obs-prometheus')
         tokens = next(v for v in prometheus['spec']['template']['spec']['volumes'] if v['name'] == 'tokens')
-        self.assertEqual([i['key'] for i in tokens['secret']['items']], list(TOKEN_TOOL.SERVICES))
+        self.assertEqual([i['key'] for i in tokens['secret']['items']], COLLECTED)
         policy = {(d['kind'], d['metadata']['name']) for d in docs if d['metadata'].get('namespace') == APP_NAMESPACE}
         self.assertIn(('NetworkPolicy', 'obs-chat-metrics'), policy)
         # scripts/eks/prepare_metrics_tokens.py가 만드는 Secret 이름·키와 같아야 한다.
@@ -117,8 +121,16 @@ class EksObservability(unittest.TestCase):
         tokens = next(v for v in prometheus['spec']['template']['spec']['volumes'] if v['name'] == 'tokens')
         self.assertEqual(tokens['secret']['secretName'], TOKEN_TOOL.COLLECTOR[1])
         # chat 수집이 켜져 있어 collector의 chat 키가 필수 마운트다(구 3개 Secret이면 Prometheus가 뜨지 못한다. README 순서).
-        self.assertEqual([i['key'] for i in tokens['secret']['items']], list(TOKEN_TOOL.SERVICES))
+        self.assertEqual([i['key'] for i in tokens['secret']['items']], COLLECTED)
         self.assertEqual(TOKEN_TOOL.COLLECTOR[0], NAMESPACE)
+
+    def test_recommend_scrape_is_off_until_enabled(self):
+        names = {(d['kind'], d['metadata']['name']) for d in self.docs}
+        self.assertNotIn(('NetworkPolicy', 'obs-recommend-metrics'), names)
+        cfg = next(d for d in self.docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'obs-prometheus')
+        # 설정 파일의 주석에는 이슈 번호로 이름이 나오므로 글자 검색이 아니라 수집 대상 이름을 본다.
+        jobs = [j['job_name'] for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']]
+        self.assertNotIn('ureka-recommend', jobs)
 
     def test_apps_turn_metrics_on_for_dev_only(self):
         out = subprocess.check_output(['helm', 'template', 'apps', 'argocd/eks/apps', '--set',
@@ -133,9 +145,22 @@ class EksObservability(unittest.TestCase):
             policy = apps[f'ureka-eks-networkpolicy-{env}']
             self.assertEqual(param(policy, 'metrics.enabled'), [expected])
             self.assertEqual(param(policy, 'metrics.chatEnabled'), [expected])  # prod에는 지표 정책을 만들지 않는다
+            self.assertEqual(param(policy, 'metrics.recommendEnabled'), ['false'])  # recommend 수집은 아직 끔
         for name, app in apps.items():  # auth·content 말고는 지표 스위치를 받지 않는다.
             if 'networkpolicy' not in name and not any(f'ureka-{s}-eks-' in name for s in HTTP_METRICS_SERVICES):
                 self.assertEqual(param(app, 'metrics.enabled'), [], name)
+
+    def test_apps_recommend_policy_opens_dev_only_when_enabled(self):
+        out = subprocess.check_output(['helm', 'template', 'apps', 'argocd/eks/apps', '--set',
+                                       'ecrRegistry=000000000000.dkr.ecr.ap-northeast-2.amazonaws.com', '--set',
+                                       'networkPolicy.metrics.recommendEnabled=true'], cwd=ROOT, text=True)
+        apps = {d['metadata']['name']: d for d in yaml.safe_load_all(out) if d and d['kind'] == 'Application'}
+        for env, expected in (('dev', 'true'), ('prod', 'false')):
+            app = apps[f'ureka-eks-networkpolicy-{env}']
+            sources = app['spec'].get('sources') or [app['spec']['source']]
+            values = [p['value'] for s in sources for p in s.get('helm', {}).get('parameters', [])
+                      if p['name'] == 'metrics.recommendEnabled']
+            self.assertEqual(values, [expected], env)
 
     def test_backend_reads_the_prepared_token_secret(self):
         for service in HTTP_METRICS_SERVICES:

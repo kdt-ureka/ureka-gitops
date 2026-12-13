@@ -588,8 +588,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by(stage,outcome) (ohp_llm_calls_total)",
-          "legendFormat": "{{stage}}/{{outcome}}/{{type}}"
+          "expr": "(max by(job,stage,outcome) (ohp_llm_calls_total{job!=\"ureka-recommend\"}) or sum by(job,stage,outcome) (ohp_llm_calls_total{job=\"ureka-recommend\"}))",
+          "legendFormat": "{{job}}/{{stage}}/{{outcome}}/{{type}}"
         }
       ],
       "fieldConfig": {
@@ -619,8 +619,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by(stage,outcome,type) (ohp_llm_tokens_total)",
-          "legendFormat": "{{stage}}/{{outcome}}/{{type}}"
+          "expr": "(max by(job,stage,outcome,type) (ohp_llm_tokens_total{job!=\"ureka-recommend\"}) or sum by(job,stage,outcome,type) (ohp_llm_tokens_total{job=\"ureka-recommend\"}))",
+          "legendFormat": "{{job}}/{{stage}}/{{outcome}}/{{type}}"
         }
       ],
       "fieldConfig": {

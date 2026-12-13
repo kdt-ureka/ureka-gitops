@@ -53,3 +53,5 @@ networkPolicy:
   # 지표 포트를 여는 환경은 위 environments[].metrics가 정한다. chat은 전용 수집 토큰(CHAT_METRICS_TOKEN, ureka-chat#70)을 쓰는 이미지부터 켠다(관측 chatEnabled와 함께).
   metrics:
     chatEnabled: true
+    # recommend 수집(ureka-recommend#116). 지표 주소가 있는 이미지가 반영되면 관측 recommendEnabled와 함께 켠다.
+    recommendEnabled: false

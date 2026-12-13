@@ -10,6 +10,7 @@
 - recommend 8000은 chat api·worker만 받는다. worker·migration·미지정 Pod·Mailpit UI 8025는 inbound를 열지 않는다.
 - ESO·Argo CD·ALB 컨트롤러는 Kubernetes API를 조작하므로 업무 Pod로 오는 허용 규칙이 필요하지 않다. 해당 namespace·같은 이름표 흉내도 기대 표에서 차단한다. webhook 등 플랫폼 자체 통신은 이 업무 namespace 정책 범위 밖이다.
 - monitoring의 `app.kubernetes.io/name=obs-prometheus`만 선택적으로 auth/content 9091, chat 8080에 접근한다. namespace AND Pod 한 peer로 제한한다. 관측이 없을 때는 두 metrics 옵션 모두 false. 관측 담당의 실제 Prometheus 이름표와 맞춰야 하며, 관측 chart가 별도 허용을 만들면 **합집합 전체**를 다시 검사한다.
+- recommend 지표(8000 `/internal/v1/metrics`) 허용은 `recommendEnabled` 스위치를 켤 때만 생긴다(EKS dev, 지금은 꺼짐). 켜는 순서는 `scripts/eks/README.md` "앱 지표 수집 토큰".
 - **egress 기본 거부는 추가하지 않는다.** DNS·RDS·Gemini·SQS·SES는 이번 작업으로 막히지 않는다. Secret·내부 토큰·RBAC·PSA·SG는 계속 필요하다. 노드/hostNetwork/port-forward 경로의 예외를 Pod 간 차단의 증거로 사용하지 않는다.
 
 #43 root chart에 `ureka-eks-networkpolicy-dev/prod` 앱을 추가했다. wave -1(네임스페이스 -2 이후), env 전용 프로젝트·목적지, dev 자동·prod 수동이다. 프로젝트 허용 목록에는 NetworkPolicy 종류만 추가했다. default deny와 허용 규칙은 **같은 앱**에서 배포한다. 서비스와 정책은 서로 다른 앱이라 Sync wave만으로 실제 서비스/정책 Ready와 CNI 적용 순서가 원자적으로 보장되지는 않는다. 첫 설치는 서비스 공개 전에 정책 적용·PolicyEndpoint·negative probe를 확인한다.

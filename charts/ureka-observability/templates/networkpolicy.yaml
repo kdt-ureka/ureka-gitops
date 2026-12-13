@@ -51,6 +51,10 @@ spec:
 {{- /* chat은 관리 포트가 없어 업무 포트 8080의 /internal/v1/metrics를 수집 전용 토큰으로 긁는다. */ -}}
 {{- $targets = append $targets (list "chat" 8080) }}
 {{- end }}
+{{- if .Values.appMetrics.recommendEnabled }}
+{{- /* recommend도 업무 포트 8000의 /internal/v1/metrics를 지표 전용 토큰으로 긁는다. */ -}}
+{{- $targets = append $targets (list "recommend" 8000) }}
+{{- end }}
 {{- range $t := $targets }}
 {{- $name := index $t 0 }}
 ---

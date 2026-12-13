@@ -106,6 +106,9 @@ spec:
               {{- if $.Values.appMetrics.chatEnabled }}
               - {key: chat, path: chat}
               {{- end }}
+              {{- if $.Values.appMetrics.recommendEnabled }}
+              - {key: recommend, path: recommend}
+              {{- end }}
         {{- end }}
         {{- else }}
         - name: tmp

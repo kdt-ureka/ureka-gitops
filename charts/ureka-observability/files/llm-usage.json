@@ -36,10 +36,10 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by(stage,outcome) (increase(ohp_llm_calls_total[1h]))",
+          "expr": "(max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!=\"ureka-recommend\"}[1h])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job=\"ureka-recommend\"}[1h])))",
           "instant": false,
           "range": true,
-          "legendFormat": "{{stage}} / {{outcome}}"
+          "legendFormat": "{{job}} {{stage}} / {{outcome}}"
         }
       ],
       "fieldConfig": {
@@ -85,7 +85,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(max by(stage,outcome) (increase(ohp_llm_calls_total{outcome=\"failure\"}[1h]))) / sum(max by(stage,outcome) (increase(ohp_llm_calls_total[1h])))",
+          "expr": "sum((max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!=\"ureka-recommend\",outcome=\"failure\"}[1h])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job=\"ureka-recommend\",outcome=\"failure\"}[1h])))) / sum((max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!=\"ureka-recommend\"}[1h])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job=\"ureka-recommend\"}[1h]))))",
           "instant": true,
           "range": false
         }
@@ -131,7 +131,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(max by(stage,outcome) (increase(ohp_llm_attempts_total[1h]))) - sum(max by(stage,outcome) (increase(ohp_llm_calls_total[1h])))",
+          "expr": "sum((max by(job,stage,outcome) (increase(ohp_llm_attempts_total{job!=\"ureka-recommend\"}[1h])) or sum by(job,stage,outcome) (increase(ohp_llm_attempts_total{job=\"ureka-recommend\"}[1h])))) - sum((max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!=\"ureka-recommend\"}[1h])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job=\"ureka-recommend\"}[1h]))))",
           "instant": true,
           "range": false
         }
@@ -175,7 +175,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by(type) (max by(stage,outcome,type) (increase(ohp_llm_tokens_total{type=~\"input|output\"}[1h])))",
+          "expr": "sum by(type) ((max by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job!=\"ureka-recommend\",type=~\"input|output\"}[1h])) or sum by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job=\"ureka-recommend\",type=~\"input|output\"}[1h]))))",
           "instant": false,
           "range": true,
           "legendFormat": "{{type}}"
@@ -312,7 +312,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(max by(stage,outcome,type) (increase(ohp_llm_tokens_total{type=\"input\"}[24h])))",
+          "expr": "sum((max by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job!=\"ureka-recommend\",type=\"input\"}[24h])) or sum by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job=\"ureka-recommend\",type=\"input\"}[24h]))))",
           "instant": false,
           "range": true,
           "legendFormat": "입력"
@@ -324,7 +324,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(max by(stage,outcome,type) (increase(ohp_llm_tokens_total{type=\"output\"}[24h])))",
+          "expr": "sum((max by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job!=\"ureka-recommend\",type=\"output\"}[24h])) or sum by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job=\"ureka-recommend\",type=\"output\"}[24h]))))",
           "instant": false,
           "range": true,
           "legendFormat": "출력"
@@ -370,7 +370,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(sum(max by(stage,outcome,type) (increase(ohp_llm_tokens_total{type=\"input\"}[24h]))) * $input_price + sum(max by(stage,outcome,type) (increase(ohp_llm_tokens_total{type=\"output\"}[24h]))) * $output_price) / 1000000",
+          "expr": "(sum((max by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job!=\"ureka-recommend\",type=\"input\"}[24h])) or sum by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job=\"ureka-recommend\",type=\"input\"}[24h])))) * $input_price + sum((max by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job!=\"ureka-recommend\",type=\"output\"}[24h])) or sum by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job=\"ureka-recommend\",type=\"output\"}[24h])))) * $output_price) / 1000000",
           "instant": false,
           "range": true,
           "legendFormat": "추정 비용"
@@ -419,7 +419,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(max by(stage,outcome) (increase(ohp_llm_calls_total[24h]))) / $call_budget",
+          "expr": "sum((max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!=\"ureka-recommend\"}[24h])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job=\"ureka-recommend\"}[24h])))) / $call_budget",
           "instant": false,
           "range": true,
           "legendFormat": "예산 대비"
