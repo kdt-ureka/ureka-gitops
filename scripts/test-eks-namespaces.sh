@@ -22,6 +22,8 @@ for env in dev prod; do
   for base in environments/base/ureka-*.yaml; do
     file="$(basename "$base")"
     values="environments/eks/${env}/${file}"
+    # agent는 지금 EKS dev에만 배포한다(argocd/eks/apps/values.yaml services[].envs와 같아야 한다).
+    if [ "$file" = ureka-agent.yaml ] && [ "$env" != dev ]; then continue; fi
     [ -f "$values" ] || values="environments/ec2/dev/${file}"
     echo "== ${env}: ${base} + ${values}"
     helm template "${file%.yaml}" charts/ureka-backend -n "$env" -f "$base" -f "$values" \

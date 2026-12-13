@@ -27,10 +27,24 @@ for name,content in cm.items():
  (root/name).write_text(content)
 (root/'token').write_text('offline-placeholder')
 # 대시보드의 모든 쿼리도 PromQL 문법 검사. Grafana 변수는 정규식으로 대체.
-targets=[t for f in ('overview.json','service-health.json') for p in json.loads(pathlib.Path('charts/ureka-observability/files',f).read_text())['panels'] for t in p['targets']]
-rules=[{'record':f'query_check_{i}','expr':t['expr'].replace('$namespace','.*').replace('$pod','.*')} for i,t in enumerate(targets)]
+targets=[t for f in ('overview.json','service-health.json','llm-usage.json') for p in json.loads(pathlib.Path('charts/ureka-observability/files',f).read_text())['panels'] for t in p['targets']]
+rules=[{'record':f'query_check_{i}','expr':t['expr'].replace('$namespace','.*').replace('$pod','.*').replace('$input_price','1').replace('$output_price','1').replace('$call_budget','1')} for i,t in enumerate(targets)]
 (root/'queries.yml').write_text(yaml.safe_dump({'groups':[{'name':'queries','rules':rules}]}))
 PY
 "$promtool" check config --syntax-only "$work/prometheus.yml"
 "$promtool" check rules "$work/rules.yml" "$work/queries.yml"
 (cd tests/observability && "$promtool" test rules rules-test.yml)
+# EKS 값으로 렌더한 실제 Alertmanager ConfigMap과 Prometheus 설정을 검사한다. 웹훅 주소는 Secret 파일 경로만 적혀 있어 실제 주소·네트워크 접근이 없다.
+helm template ureka-observability charts/ureka-observability -n monitoring \
+  -f environments/eks/observability/values.yaml > "$work/eks.yaml"
+python3 - "$work" <<'PY'
+import pathlib,sys,yaml
+root=pathlib.Path(sys.argv[1])
+docs=[d for d in yaml.safe_load_all((root/'eks.yaml').read_text()) if d]
+def data(name):
+ return next(d for d in docs if d['kind']=='ConfigMap' and d['metadata']['name']==name)['data']
+(root/'alertmanager.yml').write_text(data('obs-alertmanager')['alertmanager.yml'])
+(root/'prometheus-eks.yml').write_text(data('obs-prometheus')['prometheus.yml'])
+PY
+"${AMTOOL:-amtool}" check-config "$work/alertmanager.yml"
+"$promtool" check config --syntax-only "$work/prometheus-eks.yml"

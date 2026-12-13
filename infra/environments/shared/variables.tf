@@ -62,6 +62,7 @@ variable "services" {
     recommend = { github_repository = "ureka-recommend", github_repository_id = 1443843923 }
     frontend  = { github_repository = "ureka-frontend", github_repository_id = 1443844833 }
     ingest    = { github_repository = "ureka-ingest", github_repository_id = 1447881588 }
+    agent     = { github_repository = "ureka-agent", github_repository_id = 1492046159 }
   }
 
   validation {

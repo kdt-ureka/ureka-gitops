@@ -17,6 +17,15 @@ EKS **dev**의 chat 요청 전달을 DB 폴링에서 SQS로 바꿔 시험하기 
 `scripts/check-charts.sh`가 api·worker 모드 일치, root 앱의 큐 주소·역할 주입(모드가 sqs일 때만), SQS 모드가 dev 밖에 없는지를 확인한다. 또 root 앱이 넣는 파라미터까지 반영해 렌더링한 자원(ServiceAccount 포함)이 Argo CD 프로젝트의 허용 목록 안에 있는지 대조한다(실제 클러스터 Sync는 확인하지 못했다).
 큐는 EKS 스택에 있어 EKS를 끌 때 같이 지워진다(남는 것은 시험 메시지뿐). 켜기·끄기 도구의 허용 목록(`scripts/eks/lifecycle.py`)에 새 주소를 추가했다.
 
+## 12/13 갱신: 지금 적용할 순서
+
+아래 「반영 순서」와 「12/09 단계별 진행」은 chat 0006 전환을 함께 하던 때의 기록이다. 0005·0006은 dev에 이미 적용됐다. 지금은 다음 순서로 한다.
+
+1. EKS 기동 뒤 새 chat 이미지를 **DB 모드로** 확인한다(PreSync Job `0007_agent_browser` 완료, chat·chat-worker Ready, 채팅 1건).
+2. B절 1~2단계: 신규 접수 차단 → `PROCESSING` 0건, 미발행 outbox 0건.
+3. 큐·DLQ·IAM 역할 확인(A절) 후 이 PR 병합 → B절 3~4단계.
+4. 되돌릴 때는 D절의 정상 롤백(모드만 `db`)을 쓴다. D절의 이미지 되돌리기 순서는 0006 기준이며, 0007 이후의 이미지 되돌리기는 gitops#164 본문을 따른다.
+
 ## 반영 순서 (순서가 중요하다)
 
 이 PR(values)은 모드(`sqs`)·큐 주소·IRSA 역할을 **한 번에** 켠다. 병합하는 순간 dev의 chat·chat-worker가 같은 모드(`sqs`)로 다시 뜬다. Argo CD는 켜질 때 gitops `main`을 바로 배포하므로, 병합 시점이 곧 배포 시점이다.

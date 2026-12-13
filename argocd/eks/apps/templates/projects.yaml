@@ -70,9 +70,15 @@ spec:
     # chat 마이그레이션 Job(PreSync 훅)
     - group: batch
       kind: Job
+    # 서비스 Pod 수 자동 조절(charts/ureka-backend autoscaling)
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
     # auth 카나리(Argo Rollouts, argocd/eks/argo-rollouts-app.yaml)
     - group: argoproj.io
       kind: Rollout
+    # auth 카나리 자동 판단 질문지(gitops#48). 판단 기록(AnalysisRun)은 Rollouts 컨트롤러가 만들어 여기에 넣지 않는다.
+    - group: argoproj.io
+      kind: AnalysisTemplate
     {{- if .chatSqs }}
     # chat SQS(gitops#53): IRSA 역할 주석이 붙은 ServiceAccount. 환경 스위치 chatSqs가 켜진 환경(dev)에서만 연다. prod는 넓히지 않는다.
     - group: ""

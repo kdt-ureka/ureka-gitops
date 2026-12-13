@@ -80,6 +80,13 @@ class MutationTest(unittest.TestCase):
         self.mutate("dev-ns.jsonl", self.edit("ResourceQuota", lambda o: o["spec"]["hard"].update({"pods": "9"})))
         self.assertFails("pods")
 
+    def test_hpa_max_counts_toward_quota(self):
+        # HPA 최대 개수를 세지 않으면 이 입력이 통과해 버린다.
+        hpa = {"kind": "HorizontalPodAutoscaler", "metadata": {"name": "ureka-content"}, "spec": {
+            "scaleTargetRef": {"kind": "Deployment", "name": "ureka-content"}, "maxReplicas": 30}}
+        self.mutate("dev-workloads.jsonl", lambda objs: objs + [hpa])
+        self.assertFails("requests.cpu")
+
     def test_loadbalancer_allowed(self):
         self.mutate("prod-ns.jsonl", self.edit(
             "ResourceQuota", lambda o: o["spec"]["hard"].update({"services.loadbalancers": "1"})))

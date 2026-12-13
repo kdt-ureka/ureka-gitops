@@ -11,6 +11,8 @@ addon_versions = {
   coredns = "REPLACE_WITH_COMPATIBLE_EKS_BUILD"
   kube-proxy = "REPLACE_WITH_COMPATIBLE_EKS_BUILD"
   aws-ebs-csi-driver = "REPLACE_WITH_COMPATIBLE_EKS_BUILD"
+  # HPA를 쓸 때만. 비우면 설치하지 않는다. aws eks describe-addon-versions로 1.37 호환 버전을 확인한다.
+  # metrics-server     = "vX.Y.Z-eksbuild.N"
 }
 # --- prod 공개 입구 (#64·#81, docs/eks-public.md) ---
 # 1단계: public_enabled = true → apply → 컨트롤러·Ingress 동기화로 ALB 생성(시험자 IP만)

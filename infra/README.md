@@ -9,7 +9,7 @@ Ureka AWS 인프라 Terraform.
 | `modules/network` | 공유 실행 환경 VPC: 공개·사설 서브넷 2개씩(2개 AZ), 인터넷 게이트웨이, 사설은 인터넷 경로 없음, 기본 보안 그룹 규칙 없음 |
 | `modules/k3s_host` | EC2 한 대 + k3s: 인바운드 0·아웃바운드 443, IMDSv2 hop 1, SSM, ECR 받기 전용 Role, 80번 고정 포트 포워딩 문서(로컬 포트 1024~65535) |
 | `bootstrap` | 원격 state S3 버킷을 만드는 절차(문서만) |
-| `environments/shared` | 계정에 한 벌만 두는 자원: GitHub OIDC provider, 서비스 7개(auth, chat, content, ops, recommend, frontend, ingest) ECR·게시 Role |
+| `environments/shared` | 계정에 한 벌만 두는 자원: GitHub OIDC provider, 서비스 8개(auth, chat, content, ops, recommend, frontend, ingest, agent) ECR·게시 Role |
 | `environments/network` | 공유 실행 환경 네트워크(VPC `10.0.0.0/16`, 2a·2c). 프로젝트 끝까지 둔다 |
 | `environments/ec2` | 공유 실행 환경 EC2 + k3s (이슈 #32). network를 태그로 찾는다 |
 

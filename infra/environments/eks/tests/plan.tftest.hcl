@@ -238,3 +238,26 @@ run "chat_queue_matches_contract_and_irsa_is_least_privilege" {
     error_message = "API may only SendMessage/GetQueueAttributes and worker only Receive/Delete/ChangeVisibility/GetQueueAttributes, on the main queue ARN only (no DLQ, no wildcard)."
   }
 }
+run "metrics_server_is_opt_in" {
+  command = plan
+  assert {
+    condition     = !contains(keys(aws_eks_addon.runtime), "metrics-server")
+    error_message = "metrics-server must not be installed unless a version is pinned."
+  }
+}
+run "metrics_server_installs_with_pinned_version" {
+  command = plan
+  variables {
+    addon_versions = {
+      vpc-cni            = "v1.22.3-eksbuild.1"
+      coredns            = "v1.13.0-eksbuild.1"
+      kube-proxy         = "v1.37.0-eksbuild.1"
+      aws-ebs-csi-driver = "v1.60.0-eksbuild.1"
+      metrics-server     = "v0.8.0-eksbuild.1"
+    }
+  }
+  assert {
+    condition     = aws_eks_addon.runtime["metrics-server"].addon_version == "v0.8.0-eksbuild.1"
+    error_message = "metrics-server must use the pinned version."
+  }
+}

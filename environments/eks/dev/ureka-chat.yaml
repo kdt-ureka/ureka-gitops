@@ -4,16 +4,12 @@
 # 레지스트리 주소(계정 ID 포함)는 Git에 쓰지 않고 root 앱이 image.registry로 넣는다(scripts/eks/register_root_app.py).
 # DB: Service postgres → EC2 dev와 같은 RDS의 dev 논리 DB·계정(environments/eks/dev/data). 비밀값은 #63 ExternalSecret이 같은 이름·키로 만든다.
 
-# 임시 중지(12/09 DB 사전 점검용): chat 0006(멀티 대화)은 구 API와 호환되지 않아, 점검과 백업을 마칠 때까지 구 Pod를 띄우지 않는다.
-# Git이 정한 상태라 Argo CD self-heal과 충돌하지 않는다. chat 이미지 승격 PR이 이 값을 지워 원래 수(1)로 되돌린다.
-# 이 줄이 남아 있으면 새 이미지로 올라가도 Pod가 0개다. 이미지 승격 PR에서 반드시 제거할 것.
-replicaCount: 0
-
 image:
   requireRegistry: true
   repository: ureka/chat
-  tag: sha-e25b6b955bb7861d97ce64a7aa4de20748839504
-  digest: sha256:11eb24c68e5c18891968a5cfadb6fe1279a70e8fe5ce09b2149a75d9312b12e4
+  # chat main ba2877a: 체류시간 Agent 판단·추천 접수 API(#86), 줄거리 찾기 응답 복원(#88). 마이그레이션 0007_agent_browser(PreSync Job). 되돌리기는 gitops#164 본문의 조건을 먼저 확인한다(Job 끄기는 base가 아니라 이 환경 파일에서).
+  tag: sha-ba2877a9c1055f7711836c09cf542ca4d5ab8dc2
+  digest: sha256:c471908698ed99c2a97307b0ddadf9e7ba0fd45415ba04cf4f661d9e35f14090
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
@@ -24,6 +20,26 @@ resources:
   limits:
     cpu: 500m
     memory: 384Mi
+
+# 부하 때 상태 확인이 1초를 넘겨 재시작·제외되지 않게 제한만 늘린다(주기·실패 횟수는 차트 기본값).
+probes:
+  liveness:
+    httpGet: {path: /healthz, port: http}
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    httpGet: {path: /readyz, port: http}
+    periodSeconds: 5
+    failureThreshold: 3
+    timeoutSeconds: 3
+
+# CPU 사용량이 요청 50m의 300% = 0.15코어를 넘으면 Pod를 늘린다. 최대 2개는 노드 2대와 CPU 요청 Quota 안에서 정했다.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 300
 
 # gitops#53: EKS dev는 SQS로 전달한다(prod는 DB 방식 유지). api와 worker는 같은 값이어야 한다(scripts/check-charts.sh가 확인).
 # 큐 주소·IRSA 역할은 계정 ID가 있어 root 앱이 넣는다(argocd/eks/apps environments[].chatSqs). 큐는 infra/environments/eks/sqs.tf.

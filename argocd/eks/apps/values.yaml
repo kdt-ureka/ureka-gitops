@@ -40,12 +40,16 @@ services:
     releases: [recommend]
   - name: frontend
     releases: [frontend]
+  # envs를 적으면 그 환경에만 앱을 만든다(없으면 모든 환경). lifecycle.py의 SERVICE_ENVS와 같아야 한다.
+  - name: agent
+    releases: [agent]
+    envs: [dev]
 
 # #49: prod ALB 경로는 #64 연결 전까지 닫는다. 실제 CIDR은 Git이 아닌 root Helm parameter로 주입.
 networkPolicy:
   alb:
     enabled: false
     sourceCidrs: []
-  # 지표 포트를 여는 환경은 위 environments[].metrics가 정한다. chat은 전용 수집 토큰 지원 전이라 끈다.
+  # 지표 포트를 여는 환경은 위 environments[].metrics가 정한다. chat은 전용 수집 토큰(CHAT_METRICS_TOKEN, ureka-chat#70)을 쓰는 이미지부터 켠다(관측 chatEnabled와 함께).
   metrics:
-    chatEnabled: false
+    chatEnabled: true

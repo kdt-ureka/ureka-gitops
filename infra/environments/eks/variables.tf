@@ -66,10 +66,12 @@ variable "addon_versions" {
     coredns            = string
     kube-proxy         = string
     aws-ebs-csi-driver = string
+    # HPA가 CPU 사용량을 읽는 데 필요하다. 비우면 설치하지 않는다.
+    metrics-server = optional(string)
   })
   description = "Exact 1.37-compatible EKS build versions, checked by CN before plan; no automatic latest drift."
   validation {
-    condition     = alltrue([for v in values(var.addon_versions) : can(regex("^v[0-9]+\\.[0-9]+\\.[0-9]+-eksbuild\\.[0-9]+$", v))])
+    condition     = alltrue([for v in values(var.addon_versions) : v == null ? true : can(regex("^v[0-9]+\\.[0-9]+\\.[0-9]+-eksbuild\\.[0-9]+$", v))])
     error_message = "Set all four exact EKS build versions, e.g. vX.Y.Z-eksbuild.N."
   }
 }

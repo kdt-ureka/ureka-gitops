@@ -7,9 +7,9 @@
 image:
   requireRegistry: true
   repository: ureka/content
-  # content main 4790011: V15(국가 기준정보, ingest 적재 FK 전제)~V18(매핑 버전), 선택형 JVM 지표(#42, 이 환경은 꺼짐).
-  tag: sha-22795467c10490080be248576523fc804cced6e3
-  digest: sha256:f0be88eb2149c58ebecc8b0ca8030768bb4c6465d57ed8f811acd9546124871a
+  # content main 6c76ff5: fb876fb에 내부 인물 이름 조회(GET /internal/v1/people)만 더한 것. 마이그레이션 없음.
+  tag: sha-6c76ff50f049f7288246202d760e4e1abd00d3e5
+  digest: sha256:895f5ea4183f0851f6e4babcce8f45c8e49f84e390d505af64af5fa549084f86
   pullPolicy: IfNotPresent
 
 # JVM: limit 768Mi + base의 -Xmx256m(EC2 dev와 같은 값). EKS에서 kubectl top으로 다시 잰다.
@@ -20,3 +20,23 @@ resources:
   limits:
     cpu: "1"
     memory: 768Mi
+
+# 부하 때 상태 확인이 1초를 넘겨 재시작·제외되지 않게 제한만 늘린다(주기·실패 횟수는 차트 기본값).
+probes:
+  liveness:
+    httpGet: {path: /healthz, port: http}
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    httpGet: {path: /readyz, port: http}
+    periodSeconds: 5
+    failureThreshold: 3
+    timeoutSeconds: 3
+
+# CPU 사용량이 요청 100m의 150% = 0.15코어를 넘으면 Pod를 늘린다. 최대 2개는 노드 2대와 CPU 요청 Quota 안에서 정했다.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 150

@@ -73,6 +73,8 @@ for envdir in environments/ec2/*/ environments/eks/*/; do
   ls "$envdir"/ureka-*.yaml >/dev/null 2>&1 || continue
   # 환경마다 base의 서비스가 모두 있고, base에 없는 서비스는 없어야 한다.
   for b in environments/base/ureka-*.yaml; do
+    # agent는 지금 EKS dev에만 배포한다(argocd/eks/apps/values.yaml services[].envs와 같아야 한다).
+    if [ "$(basename "$b")" = ureka-agent.yaml ] && [ "$envdir" != environments/eks/dev ]; then continue; fi
     [ -f "${envdir}/$(basename "$b")" ] || { echo "::error file=${b}::${envdir}에 같은 이름 values가 없다"; status=1; }
   done
   for values in "$envdir"/ureka-*.yaml; do

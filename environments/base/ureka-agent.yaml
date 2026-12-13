@@ -1,0 +1,26 @@
+# 모든 환경 공통 ureka-agent values. chart: charts/ureka-backend
+# 체류시간 Agent 판단 서비스(FastAPI, 8080). DB 없음. chat이 POST /internal/v1/dwell-judgments로 부르고, agent는 content 내부 API를 부른다.
+name: ureka-agent
+# 중단 스위치와 mock은 꺼진 동작·정해진 응답이 기본이다. 확인한 뒤 환경 values(envOverrides)로 켠다.
+env:
+  - name: AGENT_ENABLED
+    value: "false"
+  - name: MOCK_MODE
+    value: "true"
+  # 같은 네임스페이스 Service 주소(Service 포트 80)
+  - name: CONTENT_BASE_URL
+    value: http://ureka-content
+  # chat이 보내는 X-Internal-Token 확인과 content 호출에 쓴다. 값은 다른 서비스와 같다.
+  # optional이 아니다: Secret이 없으면 새 Pod가 뜨지 않는다(빈 토큰으로 모든 요청이 401이 되는 것을 막는다).
+  - name: INTERNAL_SERVICE_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: ureka-agent-secrets
+        key: INTERNAL_SERVICE_TOKEN
+  # Gemini 키는 chat과 같은 Secret을 참조한다(recommend와 같은 방식). 없으면 실제 모드 판단은 LLM_FAILED로 개입하지 않는다.
+  - name: GEMINI_API_KEY
+    valueFrom:
+      secretKeyRef:
+        name: ureka-chat-ai
+        key: AI_API_KEY
+        optional: true

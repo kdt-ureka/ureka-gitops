@@ -30,6 +30,9 @@ syncPolicy:
   automated:
     prune: true
     selfHeal: true
+  # 지울 자원은 새 자원이 준비된 뒤 맨 마지막에 지운다. 없으면 Deployment를 Rollout으로 바꿀 때 옛것부터 지워 요청이 끊긴다(gitops#48 kind 시험).
+  syncOptions:
+    - PruneLast=true
   {{- end }}
   {{- include "eksapps.retry" . | nindent 2 }}
 {{- end -}}

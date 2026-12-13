@@ -3,6 +3,7 @@
 {{- range $e := .Values.environments }}
 {{- $env := include "eksapps.envName" $e }}
 {{- range $.Values.services }}
+{{- if or (not .envs) (has $env .envs) }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -45,5 +46,6 @@ spec:
     server: https://kubernetes.default.svc
     namespace: {{ $env }}
   {{- include "eksapps.syncPolicy" $e | nindent 2 }}
+{{- end }}
 {{- end }}
 {{- end }}
