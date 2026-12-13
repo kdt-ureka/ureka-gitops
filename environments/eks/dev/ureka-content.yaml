@@ -58,3 +58,8 @@ autoscaling:
   minReplicas: 1
   maxReplicas: 2
   targetCPUUtilizationPercentage: 150
+
+# 카나리 자동 판단 시험(12/15)용 표시. 앱이 읽지 않는 시스템 속성만 더해 파드 템플릿을 바꾼다(동작·이미지·DB는 그대로).
+# 힙·Metaspace 값은 base의 JAVA_TOOL_OPTIONS와 같게 둔다.
+envOverrides:
+  JAVA_TOOL_OPTIONS: "-Xmx256m -XX:MaxMetaspaceSize=192m -Dureka.rollout-test=20261215"
