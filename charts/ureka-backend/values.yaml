@@ -19,6 +19,24 @@ autoscaling:
 rollout:
   enabled: false
   steps: []
+  # 자동 판단(gitops#48). 켜면 "{name}-error-rate" AnalysisTemplate(질문지)을 만든다.
+  # steps에서 pause 대신 analysis 단계로 이 질문지를 부르면, Rollouts가 Prometheus에 새 버전 파드의
+  # 5xx 비율을 물어 스스로 승격·중단한다. Prometheus가 이 서비스 지표를 모으고 있어야 한다.
+  analysis:
+    enabled: false
+    # Prometheus 주소. 켜면 필수 (EKS: http://obs-prometheus.monitoring.svc:9090, EC2: http://obs-prometheus.observability.svc:9090)
+    prometheusAddress: ""
+    # 새 파드가 뜨고 이만큼 기다린 뒤 묻기 시작한다(숫자가 쌓일 때까지).
+    initialDelay: 2m
+    # 묻는 간격과 횟수. 다 통과하면 initialDelay + interval × (count - 1) 뒤 다음 단계로 간다(기본값이면 6분).
+    interval: 1m
+    count: 5
+    # 실패를 몇 번까지 봐주나. 1이면 두 번째 실패에서 중단한다.
+    failureLimit: 1
+    # 5xx 비율이 이 값 이상이면 실패 (0.01 = 1%)
+    maxErrorRate: 0.01
+    # 새 파드가 2분 동안 받은 요청이 이보다 적으면 판단하지 않는다(판단 불가 → 사람이 판단).
+    minRequests: 100
 
 image:
   # 레지스트리 주소(host[:port]). 값이 있으면 registry/repository로 받는다.

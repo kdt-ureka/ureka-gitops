@@ -150,4 +150,16 @@ rec="$(helm template t "$chart" -f environments/base/ureka-auth.yaml -f environm
 expect "turnstile Secret 누락 복구 상태: 스위치 false·비밀키 선택 참조·메일 자격 필수 유지" "$rec" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | ((map(select(.name=="TURNSTILE_ENABLED"))[0].value=="false") and (map(select(.name=="TURNSTILE_SECRET_KEY"))[0].valueFrom.secretKeyRef.optional==true) and (map(select(.name=="MAIL_USERNAME"))[0].valueFrom.secretKeyRef.optional==false))'
 off="$(helm template t "$chart" -f environments/base/ureka-auth.yaml -f environments/eks/prod/ureka-auth.yaml --set "image.registry=$reg" --set-string envOverrides.TURNSTILE_ENABLED=false)"
 expect "turnstile false만 바꾸면 비밀키 필수 참조가 남는다(Secret이 없으면 복구 안 됨)" "$off" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | map(select(.name=="TURNSTILE_SECRET_KEY"))[0].valueFrom.secretKeyRef.optional==false'
+
+# 12) 카나리 자동 판단(gitops#48): analysis를 켜면 AnalysisTemplate이 생기고, 새 버전 파드 5xx 비율을 묻는다
+out="$(render environments/kind/ureka-auth.yaml -f tests/chart/rollout-canary.yaml -f tests/chart/rollout-analysis.yaml)"
+[ "$(kinds "$out")" = "Service,AnalysisTemplate,Rollout" ] && ok "analysis: Service+AnalysisTemplate+Rollout" || fail "analysis: 종류 $(kinds "$out")"
+expect "analysis: 이름 ureka-auth-error-rate, 2m 대기·1m×5·1번 봐주기, 1% 기준" "$out" 'select(.kind=="AnalysisTemplate") | ((.metadata.name=="ureka-auth-error-rate") and (.spec.metrics[0] | ((.initialDelay=="2m") and (.interval=="1m") and (.count==5) and (.failureLimit==1) and (.successCondition=="len(result) > 0 && result[0] < 0.01") and (.failureCondition=="len(result) > 0 && result[0] >= 0.01"))))'
+expect "analysis: 쿼리가 새 버전 hash 자리({{args.canary-hash}})를 글자 그대로 둠, 빈 5xx는 0, 요청 100번 미만은 판단 안 함" "$out" 'select(.kind=="AnalysisTemplate") | .spec.metrics[0].provider.prometheus.query | (test("rollouts_pod_template_hash=\"\{\{args.canary-hash\}\}\",uri!~\"/healthz[|]/readyz\"") and test("or vector[(]0[)]") and test(">= 100"))'
+expect "analysis: Rollout 단계가 질문지를 부름" "$out" 'select(.kind=="Rollout") | .spec.strategy.canary.steps[1].analysis.templates[0].templateName=="ureka-auth-error-rate"'
+out="$(render environments/kind/ureka-auth.yaml -f tests/chart/rollout-canary.yaml)"
+[ "$(kinds "$out")" = "Service,Rollout" ] && ok "analysis 끔: 질문지 없음" || fail "analysis 끔: 종류 $(kinds "$out")"
+out="$(render environments/kind/ureka-auth.yaml --set rollout.analysis.enabled=true --set rollout.analysis.prometheusAddress=http://p:9090)"
+[ "$(kinds "$out")" = "Service,Deployment" ] && ok "rollout 꺼짐: analysis만 켜도 질문지 없음" || fail "rollout 꺼짐: 종류 $(kinds "$out")"
+must_render_fail "analysis 켰는데 Prometheus 주소 없음" -f environments/kind/ureka-auth.yaml -f tests/chart/rollout-canary.yaml --set rollout.analysis.enabled=true
 exit "$status"
