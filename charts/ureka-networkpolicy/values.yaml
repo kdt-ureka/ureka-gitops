@@ -8,3 +8,4 @@ agent:
 metrics:
   enabled: false
   chatEnabled: false
+  recommendEnabled: false

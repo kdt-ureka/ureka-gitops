@@ -254,6 +254,20 @@ tests:
       - eval_time: 13m
         alertname: LlmCallFailureRateHigh
         exp_alerts: []
+  # recommend는 파드마다 따로 센다. 두 파드가 각각 실패 3건이면 합쳐 6건이라 울린다(max로 묶으면 3건이라 조용해진다).
+  - interval: 1m
+    input_series:
+      - series: 'ohp_llm_calls_total{job="ureka-recommend",stage="interpret",outcome="failure",instance="a"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3 3 3 3'
+      - series: 'ohp_llm_calls_total{job="ureka-recommend",stage="interpret",outcome="failure",instance="b"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: '최근 15분 AI 호출 실패율이 30% 초과 (호출 5건 이상일 때만)'
   # 고유 호출이 충분하고(15분 약 45건) 실패가 1/3이면 두 replica가 같은 값을 내보내도 울린다.
   - interval: 1m
     input_series:

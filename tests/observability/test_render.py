@@ -114,6 +114,19 @@ class ObservabilityRendering(unittest.TestCase):
         cm_chat=next(d for d in objects(enabled,'ConfigMap') if d['metadata']['name']=='obs-prometheus')
         chat_jobs={j['job_name']:j for j in yaml.safe_load(cm_chat['data']['prometheus.yml'])['scrape_configs']}
         self.assertEqual(chat_jobs['ureka-chat']['metrics_path'],'/internal/v1/metrics')
+        self.assertNotIn('ureka-recommend',chat_jobs)
+        # recommend 수집 스위치(ureka-recommend#116): 지표 전용 토큰, 업무 포트, 토큰 파일과 8000 허용이 함께 켜진다.
+        enabled = render(('--set', 'appMetrics.enabled=true', '--set', 'appMetrics.recommendEnabled=true'))
+        cm_rec=next(d for d in objects(enabled,'ConfigMap') if d['metadata']['name']=='obs-prometheus')
+        job={j['job_name']:j for j in yaml.safe_load(cm_rec['data']['prometheus.yml'])['scrape_configs']}['ureka-recommend']
+        self.assertEqual(job['metrics_path'],'/internal/v1/metrics')
+        self.assertEqual(job['authorization'],{'type':'Bearer','credentials_file':'/etc/metrics-tokens/recommend'})
+        self.assertIn({'source_labels':['__meta_kubernetes_pod_container_port_name'],'regex':'http','action':'keep'},job['relabel_configs'])
+        dep=next(d for d in objects(enabled,'Deployment') if d['metadata']['name']=='obs-prometheus')
+        items=next(v for v in dep['spec']['template']['spec']['volumes'] if v['name']=='tokens')['secret']['items']
+        self.assertIn({'key':'recommend','path':'recommend'},items)
+        policy=next(d for d in objects(enabled,'NetworkPolicy') if d['metadata']['name']=='obs-recommend-metrics')
+        self.assertEqual(policy['spec']['ingress'][0]['ports'],[{'protocol':'TCP','port':8000}])
         prom=next(d for d in objects(self.enabled,'Deployment') if d['metadata']['name']=='obs-prometheus')
         token_volume=next(v for v in prom['spec']['template']['spec']['volumes'] if v['name']=='tokens')
         self.assertEqual(token_volume['secret']['items'],[{'key':'auth','path':'auth'},{'key':'content','path':'content'}])

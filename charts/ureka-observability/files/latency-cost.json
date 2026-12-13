@@ -185,7 +185,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by(type) (increase(ohp_llm_tokens_total{type=~\"input|output\"}[24h]))",
+          "expr": "sum by(type) ((max by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job!=\"ureka-recommend\",type=~\"input|output\"}[24h])) or sum by(job,stage,outcome,type) (increase(ohp_llm_tokens_total{job=\"ureka-recommend\",type=~\"input|output\"}[24h]))))",
           "instant": true,
           "range": false,
           "legendFormat": "{{type}}"

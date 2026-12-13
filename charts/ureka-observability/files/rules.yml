@@ -112,12 +112,13 @@ groups:
         annotations:
           summary: '처리 대기 중인 채팅 작업이 5분간 20건 초과'
       # chat은 같은 DB 누계를 replica마다 내보낸다. 분자·분모·최소 건수 모두 (stage,outcome)별 max로 한 번만 센다.
+      # recommend는 파드마다 따로 세므로 sum으로 더한다(job으로 나눈다. chat의 옛 기록과 단계 이름이 겹친다).
       # 데이터 범위는 수집 중인 chat DB 하나(appNamespace 하나)다. 서로 다른 환경을 함께 수집하면 하나만 고르게 되므로 그때 다시 본다.
       - alert: LlmCallFailureRateHigh
         expr: |
-          sum(max by(stage,outcome) (increase(ohp_llm_calls_total{outcome="failure"}[15m])))
-            / sum(max by(stage,outcome) (increase(ohp_llm_calls_total[15m]))) > 0.3
-          and sum(max by(stage,outcome) (increase(ohp_llm_calls_total[15m]))) >= 5
+          sum((max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!="ureka-recommend",outcome="failure"}[15m])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job="ureka-recommend",outcome="failure"}[15m]))))
+            / sum((max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!="ureka-recommend"}[15m])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job="ureka-recommend"}[15m])))) > 0.3
+          and sum((max by(job,stage,outcome) (increase(ohp_llm_calls_total{job!="ureka-recommend"}[15m])) or sum by(job,stage,outcome) (increase(ohp_llm_calls_total{job="ureka-recommend"}[15m])))) >= 5
         for: 5m
         labels: {severity: warning}
         annotations:
