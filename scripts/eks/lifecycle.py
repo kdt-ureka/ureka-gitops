@@ -79,9 +79,8 @@ SERVICES = ('auth', 'chat', 'content', 'ops', 'recommend', 'frontend', 'agent')
 SERVICE_ENVS = {'agent': ('dev',)}
 
 
-def service_apps():
-    return [(env, service) for env in ('dev', 'prod') for service in SERVICES
-            if env in SERVICE_ENVS.get(service, ('dev', 'prod'))]
+def env_services(env):
+    return [service for service in SERVICES if env in SERVICE_ENVS.get(service, ('dev', 'prod'))]
 SHUTDOWN_ENVS = ('dev', 'prod')
 ROOT_APP = 'ureka-eks-root'
 INGRESS_APP = 'ureka-prod-public-ingress'
@@ -89,7 +88,7 @@ APP_FINALIZER = 'resources-finalizer.argocd.argoproj.io'
 GITOPS_REPO = 'https://github.com/kdt-ureka/ureka-gitops.git'
 SHUTDOWN_APP_GROUPS = (
     {f'ureka-{service}-eks-{env}': (env, 'charts/ureka-backend')
-     for env in SHUTDOWN_ENVS for service in SERVICES},
+     for env in SHUTDOWN_ENVS for service in env_services(env)},
     {f'ureka-eks-{kind}-{env}': (env, path.format(env=env))
      for env in SHUTDOWN_ENVS for kind, path in (
          ('data', 'environments/eks/{env}/data'),
@@ -570,7 +569,7 @@ class Live(Operator):
             es = self.items('externalsecrets', env)
             return bool(a and healthy(a) and es and all(ready(s) for s in es))
         if key == 'services':
-            apps = [self.app(f'ureka-{s}-eks-{env}') for env, s in service_apps()]
+            apps = [self.app(f'ureka-{s}-eks-{env}') for env in ('dev', 'prod') for s in env_services(env)]
             rollouts = [self.get('rollout', 'ureka-auth', env) for env in ('dev', 'prod')]
             return (all(a and healthy(a) for a in apps) and all(r and not r.get('status', {}).get('pauseConditions')
                     and r.get('status', {}).get('stableRS') and r['status'].get('stableRS') == r['status'].get('currentPodHash')
