@@ -203,6 +203,9 @@ python3 scripts/eks/lifecycle.py down
 ```
 
 프로필은 `UREKA_OPS_PROFILE` 또는 `--profile`, 계정은 `UREKA_EXPECTED_ACCOUNT_ID`만 쓴다.
+`up`·`down`(`--plan-only` 제외)은 `UREKA_EXPECTED_ACCOUNT_ID`·`UREKA_CURRENT_IPV4`·프로필 중 없는 것이
+있으면 어떤 외부 호출도 하기 전에 없는 이름을 알려 주고 멈춘다(값은 출력하지 않는다). 새 터미널에서는
+다시 입력해야 한다.
 각 worktree에서 backend 초기화와 비공개 설정을 준비해야 한다. 다른 worktree의 tfvars,
 backend, `.local/`을 복사·수정하지 않는다. 초기 `access` 검사는 Terraform console로
 현재 설정과 실제 EKS 관리 허용 목록의 일치 여부만 확인한다. 현재 IP를 외부 서비스에
@@ -241,10 +244,18 @@ data plan 저장까지 진행한다. 네임스페이스 앱을 지울 때 네임
 PVC, LoadBalancer Service 또는 목록 밖 Argo CD 앱이 있으면 사람이 처리할 때까지 멈춘다.
 중간에 실패하거나 대기 시간이 지나면 같은 작업 ID와 명령으로 현재 상태를 다시 확인해 재개한다.
 
+Argo CD가 앱 상태를 계속 갱신하므로 앱 finalizer 추가·삭제 요청은 `resourceVersion` 조건에서 질 수 있다.
+실패하면 앱을 다시 읽어 소스·대상·finalizer를 재검사하고 최대 5번까지 다시 요청한다. 처음 읽은 `uid`와
+다르면(같은 이름의 새 앱) 삭제하지 않고, 업무 앱은 finalizer가 확인돼야 삭제한다.
+
 `검토할 data plan:`이 나오면 같은 폴더의 `plan.log`를 비공개로 검토한다. 변경이 승인되면
 data의 `terraform.tfvars`에 `eks_node_security_group_ids = []`를 저장하고, 기존 data 절차대로
 표시된 `saved.tfplan`을 **data 스택에 직접 적용**한다. `--prepare-down`은 data 변경을 적용하거나
 EKS destroy를 실행하지 않는다. data 적용 이후는 기존 `down --execute destroy` 절차를 따른다.
+
+data plan 검사는 RDS가 스스로 바꾸는 값의 drift만 허용한다. `aws_db_instance.this`의
+`latest_restorable_time`(자동 백업 시각), 그리고 `available`↔`backing-up` 사이의 `status`다.
+그 밖의 자원·속성 drift가 있으면 자원 주소와 속성 이름(값 제외)을 알려 주고 거부한다.
 
 Terraform plan은 생성·적용 양쪽에서 실제 변경 목록과 아래 범위를 검사한다.
 허용한 EKS managed 주소 목록은 `lifecycle.py`에 고정하며, 알 수 없는 자원·모듈의 변경은 거절한다.

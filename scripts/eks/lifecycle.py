@@ -105,6 +105,13 @@ SHUTDOWN_APPS = {
     **{name: target for group in SHUTDOWN_APP_GROUPS for name, target in group.items()},
 }
 REGION = 'ap-northeast-2'
+# Argo CD keeps writing Application status, so a resourceVersion precondition can lose the race.
+DELETE_ATTEMPTS = 5
+DELETE_RETRY_SECONDS = 2
+# refresh가 data plan마다 보고하는 RDS 자체 변화만 허용한다. 다른 자원·속성의 drift는 거부한다.
+RDS_ADDRESS = 'aws_db_instance.this'
+RDS_VOLATILE_KEYS = frozenset(('latest_restorable_time', 'status'))
+RDS_VOLATILE_STATUSES = frozenset(('available', 'backing-up'))
 # Managed addresses in the EKS stack only. New resources require an explicit scope review.
 INFRA_RESOURCES = frozenset("""
 aws_eip.nat aws_nat_gateway.this aws_route.private_internet
@@ -142,6 +149,24 @@ def check_phase_settings(phase, values):
         raise SafeError('공개/DNS 설정이 현재 단계와 다릅니다. testers·단계별 설정을 확인하세요.')
 
 
+def drifted_keys(change):
+    before, after = change.get('before') or {}, change.get('after') or {}
+    return sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
+
+
+def harmless_drift(resource):
+    """RDS 자동 백업 시각과, 백업 중/사용 가능 사이의 상태 변화만 참이다."""
+    change = resource.get('change', {})
+    if (resource.get('mode') != 'managed' or resource.get('address') != RDS_ADDRESS
+            or change.get('actions') != ['update']):
+        return False
+    keys = drifted_keys(change)
+    if not keys or not set(keys) <= RDS_VOLATILE_KEYS:
+        return False
+    return 'status' not in keys or all(
+        change[side].get('status') in RDS_VOLATILE_STATUSES for side in ('before', 'after'))
+
+
 def check_data_detach_plan(plan, data_sg, node_sg):
     def has_unknown(value):
         if isinstance(value, dict):
@@ -152,9 +177,14 @@ def check_data_detach_plan(plan, data_sg, node_sg):
 
     changes = [r for r in plan.get('resource_changes', [])
                if r.get('mode') == 'managed' and r['change']['actions'] != ['no-op']]
+    drift = [r for r in plan.get('resource_drift', []) if not harmless_drift(r)]
+    if drift:
+        # Resource addresses and attribute names only; drifted values may be private.
+        found = '; '.join(f"{r.get('address')} ({', '.join(drifted_keys(r.get('change', {})))})" for r in drift)
+        raise ShutdownPreparationError('허용하지 않는 drift가 있습니다: ' + found)
     if (plan.get('errored') or plan.get('complete') is False or not plan.get('applyable')
-            or plan.get('resource_drift') or len(changes) != 1):
-        raise ShutdownPreparationError('RDS 보안 그룹 외 변경 또는 drift가 있거나 적용할 변경이 없습니다.')
+            or len(changes) != 1):
+        raise ShutdownPreparationError('RDS 보안 그룹 외 변경이 있거나 적용할 변경이 없습니다.')
     resource = changes[0]
     change = resource['change']
     if resource['address'] != 'aws_security_group.rds' or change['actions'] != ['update']:
@@ -358,28 +388,49 @@ class Live(Operator):
             raise ShutdownPreparationError('자동 종료에서 처리할 수 없는 Argo CD finalizer가 있습니다.')
 
     def delete_shutdown_app(self, name):
-        app = self.app(name)
-        if not app:
-            return
-        self.check_shutdown_app(name, app)
-        meta = app['metadata']
-        if meta.get('deletionTimestamp'):
-            return
         cascade = name != ROOT_APP and name not in SHUTDOWN_APP_GROUPS[-1]
-        if cascade and not meta.get('finalizers'):
-            patch = [
-                {'op': 'test', 'path': '/metadata/resourceVersion', 'value': meta['resourceVersion']},
-                {'op': 'add', 'path': '/metadata/finalizers', 'value': [APP_FINALIZER]},
-            ]
-            app = json.loads(self.run(self.k('patch', 'applications.argoproj.io', name, '-n', 'argocd',
-                                            '--type=json', '--patch-file=/dev/stdin', '-o', 'json'),
-                                      json.dumps(patch)))
+        uid = None
+        for attempt in range(DELETE_ATTEMPTS):
+            if attempt:
+                time.sleep(DELETE_RETRY_SECONDS)
+            # Every attempt re-reads and re-verifies; nothing from a failed attempt is reused.
+            app = self.app(name)
+            if not app:
+                return
+            self.check_shutdown_app(name, app)
             meta = app['metadata']
-        options = {'apiVersion': 'v1', 'kind': 'DeleteOptions',
-                   'propagationPolicy': 'Background' if cascade else 'Orphan',
-                   'preconditions': {key: meta[key] for key in ('uid', 'resourceVersion')}}
-        uri = '/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/' + name
-        self.run(self.k('delete', '--raw', uri, '-f', '-'), json.dumps(options))
+            uid = uid or meta['uid']
+            if meta['uid'] != uid:
+                raise ShutdownPreparationError('삭제 중 같은 이름의 Argo CD 앱이 새로 만들어졌습니다.')
+            if meta.get('deletionTimestamp'):
+                return
+            try:
+                if cascade and not meta.get('finalizers'):
+                    patch = [
+                        {'op': 'test', 'path': '/metadata/uid', 'value': uid},
+                        {'op': 'test', 'path': '/metadata/resourceVersion', 'value': meta['resourceVersion']},
+                        {'op': 'add', 'path': '/metadata/finalizers', 'value': [APP_FINALIZER]},
+                    ]
+                    meta = json.loads(self.run(self.k('patch', 'applications.argoproj.io', name, '-n', 'argocd',
+                                                     '--type=json', '--patch-file=/dev/stdin', '-o', 'json'),
+                                               json.dumps(patch)))['metadata']
+                if cascade and (meta['uid'] != uid or meta.get('finalizers') != [APP_FINALIZER]):
+                    raise ShutdownPreparationError('finalizer 확인에 실패해 앱을 삭제하지 않습니다.')
+                options = {'apiVersion': 'v1', 'kind': 'DeleteOptions',
+                           'propagationPolicy': 'Background' if cascade else 'Orphan',
+                           'preconditions': {'uid': uid, 'resourceVersion': meta['resourceVersion']}}
+                uri = '/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/' + name
+                self.run(self.k('delete', '--raw', uri, '-f', '-'), json.dumps(options))
+                return
+            except ShutdownPreparationError:
+                raise
+            except SafeError:
+                continue
+        # The last failure may still have been applied; trust only the live object.
+        app = self.app(name)
+        if app and not app['metadata'].get('deletionTimestamp'):
+            raise ShutdownPreparationError(
+                f'{name} 삭제가 {DELETE_ATTEMPTS}번 실패했습니다. 상태·권한을 확인한 뒤 같은 명령으로 재개하세요.')
 
     def wait_shutdown(self, done, seconds=300):
         deadline = time.monotonic() + seconds
@@ -949,6 +1000,15 @@ def workflow(args, live, path):
         return 0
 
 
+def missing_inputs(args):
+    """Names of required private inputs that are absent. Values are never returned."""
+    missing = [name for name in ('UREKA_EXPECTED_ACCOUNT_ID', 'UREKA_CURRENT_IPV4')
+               if not os.environ.get(name)]
+    if not args.profile:
+        missing.append('UREKA_OPS_PROFILE(또는 --profile)')
+    return missing
+
+
 def main(argv=None):
     import up_automation as automation
 
@@ -983,9 +1043,15 @@ def main(argv=None):
         return 0
     try:
         automation.validate_arguments(parser, args)
-        account = os.environ.get('UREKA_EXPECTED_ACCOUNT_ID', '')
-        if not re.fullmatch(r'[0-9]{12}', account) or not args.profile:
-            raise SafeError('프로필과 read -s로 입력한 UREKA_EXPECTED_ACCOUNT_ID가 필요합니다.')
+        missing = missing_inputs(args)
+        if missing:
+            print('중단: 다음 값이 없습니다: ' + ', '.join(missing), file=sys.stderr)
+            print('환경 변수는 read -s -r 이름 → export 이름 순서로 입력하세요.', file=sys.stderr)
+            return 1
+        account = os.environ['UREKA_EXPECTED_ACCOUNT_ID']
+        if not re.fullmatch(r'[0-9]{12}', account):
+            print('중단: UREKA_EXPECTED_ACCOUNT_ID는 12자리 숫자여야 합니다.', file=sys.stderr)
+            return 1
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}', args.cluster_name) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}', args.context):
             raise SafeError('클러스터·context 이름 형식을 확인하세요.')
         run_id = args.run_id or datetime.now(ZoneInfo('Asia/Seoul')).strftime('%Y%m%d')

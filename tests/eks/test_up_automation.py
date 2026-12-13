@@ -443,6 +443,7 @@ class AutomatedUpTests(TestCase):
         self.enterContext(patch.object(up, 'AutomatedUp', return_value=self.live))
         self.enterContext(patch.dict(os.environ, {
             'UREKA_EXPECTED_ACCOUNT_ID': ACCOUNT, 'UREKA_OPS_PROFILE': 'fixture',
+            'UREKA_CURRENT_IPV4': '203.0.113.8',
         }))
         self.path = self.fixture_root / '.local/eks' / ('up-' + RUN_ID) / 'state.json'
         return ['up', '--automate-up', '--confirm-cluster', CLUSTER, '--run-id', RUN_ID]
@@ -477,7 +478,8 @@ class AutomatedUpTests(TestCase):
     def test_legacy_path_never_instantiates_automation(self):
         with patch.object(up, 'AutomatedUp') as automated, patch.object(lc, 'Live') as live, \
                 patch.object(lc, 'workflow', return_value=2) as workflow, \
-                patch.dict(lc.os.environ, {'UREKA_EXPECTED_ACCOUNT_ID': ACCOUNT, 'UREKA_OPS_PROFILE': 'fixture'}):
+                patch.dict(lc.os.environ, {'UREKA_EXPECTED_ACCOUNT_ID': ACCOUNT, 'UREKA_OPS_PROFILE': 'fixture',
+                                           'UREKA_CURRENT_IPV4': '203.0.113.8'}):
             self.assertEqual(lc.main(['up', '--execute', 'infra']), 2)
         automated.assert_not_called()
         workflow.assert_called_once()
