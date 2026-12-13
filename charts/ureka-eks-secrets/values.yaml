@@ -39,6 +39,8 @@ bundles:
       JWT_PUBLIC_KEY: JWT_PUBLIC_KEY
     ureka-recommend-secrets:
       INTERNAL_SERVICE_TOKEN: INTERNAL_SERVICE_TOKEN
+    ureka-agent-secrets:
+      INTERNAL_SERVICE_TOKEN: INTERNAL_SERVICE_TOKEN
     ureka-recommend-db:
       DB_USERNAME: RECOMMEND_DB_USERNAME
       DB_PASSWORD: RECOMMEND_DB_PASSWORD

@@ -41,6 +41,13 @@ spec:
   (dict "target" "ureka-recommend" "port" 8000 "sources" (list "ureka-chat" "ureka-chat-worker"))
   (dict "target" "redis" "port" 6379 "sources" (list "ureka-auth" "ureka-content"))
   (dict "target" "mailpit" "port" 1025 "sources" (list "ureka-auth")) }}
+{{- /* 체류시간 Agent가 있는 환경만: chat api → agent, agent → content. */}}
+{{- if (.Values.agent).enabled }}
+{{- range $rules }}
+{{- if eq .target "ureka-content" }}{{ $_ := set . "sources" (append .sources "ureka-agent") }}{{ end }}
+{{- end }}
+{{- $rules = append $rules (dict "target" "ureka-agent" "port" 8080 "sources" (list "ureka-chat")) }}
+{{- end }}
 {{- range $rules }}
 ---
 apiVersion: networking.k8s.io/v1

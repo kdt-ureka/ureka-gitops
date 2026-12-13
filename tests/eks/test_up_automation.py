@@ -17,6 +17,7 @@ import lifecycle as lc
 import up_automation as up
 
 REVISION = 'a' * 40
+REAL_RUN = subprocess.run  # setUp이 subprocess.run을 막기 전의 것
 ACCOUNT = '123456789012'
 CLUSTER = 'ureka-eks'
 ARN = f'arn:aws:eks:{lc.REGION}:{ACCOUNT}:cluster/{CLUSTER}'
@@ -333,6 +334,41 @@ class AutomatedUpTests(TestCase):
         self.live.get = Mock(return_value={'status': {'pauseConditions': [{}]}})
         self.assertFalse(self.live.services('services', REVISION))
         self.assertTrue(all(call.args[1].endswith('-dev') for call in self.live.sync_app.call_args_list))
+
+    def test_services_wait_only_for_apps_the_chart_creates(self):
+        self.live.app = Mock(return_value=application('ureka-eks-root', parameters=[]))
+        self.live.sync_app = Mock(return_value=True)
+        self.live.get = Mock(return_value={'metadata': {'generation': 1}, 'status': {
+            'stableRS': 'hash', 'currentPodHash': 'hash', 'observedGeneration': '1'}})
+        self.assertTrue(self.live.services('services', REVISION))
+        names = [call.args[1] for call in self.live.sync_app.call_args_list]
+        self.assertIn('ureka-agent-eks-dev', names)
+        self.assertNotIn('ureka-agent-eks-prod', names)
+        self.assertNotIn('ureka-agent-eks-prod', up.PROD_APPS['services'])
+        self.assertNotIn('ureka-agent-eks-prod', up.GIT_APPS)
+        self.assertNotIn('ureka-agent-eks-prod', lc.SHUTDOWN_APPS)
+        self.assertIn('ureka-agent-eks-dev', lc.SHUTDOWN_APPS)
+
+    def test_services_do_not_finish_while_dev_agent_is_pending(self):
+        self.live.sync_app = Mock(side_effect=lambda key, name, *_, **__: name != 'ureka-agent-eks-dev')
+        self.live.app = Mock(return_value=application('ureka-eks-root', parameters=[]))
+        # auth는 준비된 상태로 둔다. 멈추는 이유가 agent 하나여야 한다.
+        self.live.get = Mock(return_value={'metadata': {'generation': 1}, 'status': {
+            'stableRS': 'hash', 'currentPodHash': 'hash', 'observedGeneration': '1'}})
+        waited = []
+        wait_app = self.live.wait_app
+        self.live.wait_app = lambda key, name, *a, **k: (waited.append(name), wait_app(key, name, *a, **k))[1]
+        with self.assertRaisesRegex(up.AutomationError, 'services 대기 시간 초과'):
+            self.live.services('services', REVISION)
+        self.assertEqual(waited[-1], 'ureka-agent-eks-dev')
+        self.assertTrue(all(call.args[1].endswith('-dev') for call in self.live.sync_app.call_args_list))
+
+    def test_service_environments_match_the_apps_chart(self):
+        services = json.loads(REAL_RUN(['yq', '-o=json', '.services', str(lc.ROOT / 'argocd/eks/apps/values.yaml')],
+                                       check=True, capture_output=True, text=True).stdout)
+        for env in ('dev', 'prod'):
+            self.assertEqual(sorted(s['name'] for s in services if env in s.get('envs', (env,))),
+                             sorted(lc.env_services(env)))
 
     def test_kubeconfig_update_checks_aws_state_preview_and_existing_alias(self):
         self.live.cluster = Mock(return_value={'name': CLUSTER, 'arn': ARN, 'status': 'ACTIVE', 'endpoint': ENDPOINT})

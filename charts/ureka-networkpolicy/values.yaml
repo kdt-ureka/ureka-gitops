@@ -3,6 +3,8 @@ alb:
   enabled: false
   # 승인된 ALB 서브넷 IPv4 CIDR만 런타임 주입. 실제 값은 Git에 넣지 않는다.
   sourceCidrs: []
+agent:
+  enabled: false
 metrics:
   enabled: false
   chatEnabled: false
