@@ -76,6 +76,9 @@ spec:
     # auth 카나리(Argo Rollouts, argocd/eks/argo-rollouts-app.yaml)
     - group: argoproj.io
       kind: Rollout
+    # auth 카나리 자동 판단 질문지(gitops#48). 판단 기록(AnalysisRun)은 Rollouts 컨트롤러가 만들어 여기에 넣지 않는다.
+    - group: argoproj.io
+      kind: AnalysisTemplate
   # Git에 없는 자원이 이 네임스페이스에 생기면 Argo CD 화면에 경고로 보인다(사람이 직접 만든 자원 찾기).
   # ESO가 만든 Secret·ReplicaSet·Pod처럼 소유자가 있는 자원은 경고에서 빠진다.
   orphanedResources:
