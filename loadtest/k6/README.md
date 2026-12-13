@@ -45,12 +45,76 @@ k6 run -e BASE_URL=<대상 주소> -e ACCOUNTS_FILE=accounts.json -e SCENARIOS=c
 
 EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때는 `kubectl port-forward`로 연 주소를 `BASE_URL`에 준다. port-forward는 통로가 좁아서 큰 부하를 걸면 서버가 아니라 통로가 먼저 막힌다. 그래서 port-forward로는 작은 부하만 건다.
 
-**급증(`spike`)·장시간(`soak`)·한계(`stress`) 시험은 어디서 돌릴지 먼저 정한다.** port-forward는 중간에 끊길 수도 있어 30분짜리에 맞지 않는다. 클러스터 안에서 돌리려면 두 가지가 필요하고, 둘 다 아직 없다.
-
-- NetworkPolicy: dev는 기본 차단이고 프론트 8080으로 들어오는 허용이 없다(`charts/ureka-networkpolicy`). k6 Pod → 프론트 허용을 시험 동안만 더한다.
-- 자리: k6 Pod도 노드의 CPU를 쓴다. dev에 두면 dev 한도(CPU 요청 1600m)에도 들어가서, Pod가 늘거나 배포될 때 자리가 모자랄 수 있다. 어디에 둘지 정하고, 서버와 CPU를 다투지 않는지 노드 사용량을 같이 본다.
+급증(`spike`)·장시간(`soak`)·한계(`stress`) 시험은 아래 "EKS 안에서 돌리기"로 한다. port-forward는 중간에 끊길 수도 있어 30분짜리에 맞지 않는다.
 
 `SUMMARY_FILE`을 쓰려면 `results/` 폴더를 먼저 만든다(`mkdir -p results`). 이 폴더와 `accounts.json`은 Git에 올라가지 않는다.
+
+### EKS 안에서 돌리기
+
+k6를 전용 네임스페이스 `loadtest`에서 Job으로 돌린다. 파일은 `environments/eks/dev/load/`에 있고, Argo CD에 넣지 않아 손으로 적용할 때만 생긴다. 명령은 저장소 맨 위 폴더에서 실행한다.
+
+시작 전에 확인할 것:
+
+- k6용 스팟 노드가 떠 있다. 라벨·taint가 `k6-job.yaml`의 `nodeSelector`·`tolerations`와 같아야 한다.
+- 시험 계정을 `loadtest/k6/accounts.json`에 적었다("EKS dev에서 준비하기").
+- 시험하는 동안 이미지 변경 PR을 병합하지 않는다(카나리가 시작되면 결과가 섞인다).
+
+1) 자리와 문을 만든다.
+
+```bash
+kubectl --context ureka-eks apply -f environments/eks/dev/load/k6-setup.yaml
+```
+
+2) 대본과 계정을 넣는다. 계정은 Git이 아니라 이 명령으로만 들어간다.
+
+```bash
+kubectl --context ureka-eks -n loadtest create configmap k6-scripts --from-file=loadtest/k6/main.js --from-file=loadtest/k6/lib/
+```
+
+```bash
+kubectl --context ureka-eks -n loadtest create secret generic k6-accounts --from-file=accounts.json=loadtest/k6/accounts.json
+```
+
+3) 이번에 돌릴 크기를 정하고 시작한다. 처음은 `smoke`로 길이 맞는지만 본다.
+
+```bash
+kubectl --context ureka-eks -n loadtest create configmap k6-run --from-literal=PROFILE=smoke --from-literal=SCENARIOS=browse,login,chatview --from-literal=RUN_LABEL=smoke
+```
+
+```bash
+kubectl --context ureka-eks apply -f environments/eks/dev/load/k6-job.yaml
+```
+
+4) 로그를 본다. 끝나면 결과 표가 나온다.
+
+```bash
+kubectl --context ureka-eks -n loadtest logs -f job/k6
+```
+
+5) 결과를 저장한다(Job을 지우면 로그도 없어진다).
+
+```bash
+mkdir -p loadtest/k6/results && kubectl --context ureka-eks -n loadtest logs job/k6 > loadtest/k6/results/smoke.txt
+```
+
+6) 다음 크기로 넘어갈 때는 Job과 `k6-run`을 지우고, `PROFILE`과 `RUN_LABEL`을 `spike`나 `soak`로 바꿔 3)부터 다시 한다.
+
+```bash
+kubectl --context ureka-eks -n loadtest delete job/k6 configmap/k6-run
+```
+
+7) 다 끝나면 지운다. 네임스페이스 안의 계정 Secret과 dev의 허용 규칙도 같이 없어진다.
+
+```bash
+kubectl --context ureka-eks delete -f environments/eks/dev/load/k6-setup.yaml
+```
+
+알아 둘 것:
+
+- 세 장면을 같이 돌리면 인원이 더해진다. `spike`는 모두 20명에서 100명으로, `soak`는 20명이다. 작품 조회만 10명에서 50명으로 보려면 `SCENARIOS=browse`로 돌린다.
+- Job이 실패로 끝나도 k6가 고장 난 것이 아닐 수 있다. 합격 기준을 넘거나 에러율 20%에서 스스로 멈춰도 실패로 나온다. 결과 표를 본다.
+- Pod가 Pending이면 스팟 노드가 없거나 라벨·taint가 다르다. `kubectl --context ureka-eks -n loadtest describe pod`로 본다.
+- 프론트는 Pod 1개이고 자동으로 늘지 않는다. 프론트 CPU가 먼저 차면 그 뒤 서버의 한계는 알 수 없다.
 
 ### 옵션 (모두 `-e 이름=값`)
 
@@ -238,7 +302,7 @@ k6 숫자는 "사용자가 느낀 것"만 알려 준다. 병목 위치(#55, docs
 - auth·content는 카나리다. 시험 중에 새 버전이 올라가면 자동 판단이 시작되고 Pod가 하나 더 뜬다. **시험하는 동안에는 이미지 변경 PR을 병합하지 않는다.**
 - dev의 chat은 SQS 방식이다(gitops#149). DB 방식과 비교하려면 `RUN_LABEL`로 어느 방식인지 남긴다.
 - #55 머리말에 "EKS를 켤지, EC2에서 할지 확인 필요"가 남아 있다. 어디서 돌리는지에 따라 `BASE_URL`과 위 표가 달라진다.
-- EKS dev는 공개 주소가 없다. 맥에서 돌리면 port-forward를 거치므로 작은 부하만 건다(위 "실행" 참고).
+- EKS dev는 공개 주소가 없다. 맥에서 돌리면 port-forward를 거치므로 작은 부하만 건다. 큰 부하는 "EKS 안에서 돌리기"로 건다.
 
 ## 실제 화면과 다른 점 (12/08, frontend main `c4a1e61` 기준)
 

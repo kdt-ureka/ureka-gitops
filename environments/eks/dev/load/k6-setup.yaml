@@ -1,0 +1,34 @@
+# k6 부하 시험(gitops#54)을 EKS 안에서 돌릴 자리와 문. 시험하는 동안만 손으로 적용하고 지운다(Argo CD 앱에 넣지 않는다).
+# 전체 순서: loadtest/k6/README.md "EKS 안에서 돌리기"
+#   적용: kubectl --context ureka-eks apply -f environments/eks/dev/load/k6-setup.yaml
+#   삭제: kubectl --context ureka-eks delete -f environments/eks/dev/load/k6-setup.yaml
+#         네임스페이스를 지우면 안에 있는 Job·ConfigMap·계정 Secret도 함께 지워진다. 결과를 먼저 저장한다.
+# dev가 아닌 네임스페이스에 둔다: dev-quota의 CPU 요청은 Pod가 늘거나 배포될 때 쓸 몫이다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: loadtest
+  labels:
+    app.kubernetes.io/part-of: ureka
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+# dev는 들어오는 연결이 기본 거부다. loadtest의 k6 Pod만 프론트 8080에 들어오게 연다.
+# 로그인·작품·채팅 서버는 프론트 nginx가 넘겨준다. k6에서 직접 가는 길은 열지 않는다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-k6-frontend
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ureka-frontend}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # 네임스페이스와 Pod 이름표가 둘 다 맞아야 한다(한 항목으로 묶음).
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: loadtest}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: k6}
+      ports: [{protocol: TCP, port: 8080}]
