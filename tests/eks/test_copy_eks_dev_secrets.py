@@ -129,7 +129,13 @@ class CopyTests(unittest.TestCase):
         enabled = subprocess.run(["yq", "-o=json", ".enabledBundles", str(ROOT / "environments/eks/dev/secrets.yaml")],
                                  check=True, capture_output=True, text=True).stdout
         chart = json.loads(out)
-        self.assertEqual({b: chart[b] for b in json.loads(enabled)}, module.BUNDLES)
+        chart = {b: chart[b] for b in json.loads(enabled)}
+        # EC2에는 없고 EKS에서만 만드는 Secret: 복사해 온 속성을 다시 쓰는 것만 허용한다(원본 목록에 넣지 않는다).
+        derived = chart["app"].pop("ureka-agent-secrets")
+        copied = {p for keys in module.BUNDLES["app"].values() for p in keys.values()}
+        self.assertEqual(derived, {"INTERNAL_SERVICE_TOKEN": "INTERNAL_SERVICE_TOKEN"})
+        self.assertLessEqual(set(derived.values()), copied)
+        self.assertEqual(chart, module.BUNDLES)
 
     def test_creates_both_bundles_with_exact_values(self):
         fake = FakeRun(self.secrets)

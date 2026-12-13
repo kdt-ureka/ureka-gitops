@@ -1,0 +1,19 @@
+# EKS dev ureka-agent values. environments/base/ureka-agent.yaml 위에 겹친다(Argo CD valueFiles: base → eks/dev, argocd/eks/apps).
+# 처음에는 꺼진 상태로 올린다(AGENT_ENABLED=false). dev만 배포한다(prod는 dev 확인 뒤 따로 PR).
+# 레지스트리 주소(계정 ID 포함)는 Git에 쓰지 않고 root 앱이 image.registry로 넣는다(scripts/eks/register_root_app.py).
+
+image:
+  requireRegistry: true
+  repository: ureka/agent
+  tag: sha-bc08f7bf22bd9ac348f90e9acdb86b58718e2208
+  digest: sha256:dee31b4a875e0d5cf178b0ba9d0c30df6a2070a803bfcd86e4aecd3c0e127e2e
+  pullPolicy: IfNotPresent
+
+# CPU 요청 15m·상한 400m: HPA 최대와 동시 갱신 때도 Quota(dev 요청 1600m·상한 15) 안에 들게 작게 둔다. 대부분 Gemini 응답 대기다.
+resources:
+  requests:
+    cpu: 15m
+    memory: 128Mi
+  limits:
+    cpu: 400m
+    memory: 256Mi

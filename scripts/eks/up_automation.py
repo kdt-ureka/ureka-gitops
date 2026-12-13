@@ -10,7 +10,7 @@ import sys
 import time
 
 from bootstrap_argocd import verify_destination
-from lifecycle import Live, REGION, ROOT, SERVICES, SafeError, cidr_patch, save
+from lifecycle import Live, REGION, ROOT, SafeError, cidr_patch, env_services, save
 from register_lbc_app import Register as RegisterLbc
 from register_root_app import Register as RegisterRoot
 from register_secrets_app import Register as RegisterSecrets
@@ -24,7 +24,7 @@ ACTIVE = ('Running', 'Terminating', 'Pending', 'Progressing', 'Waiting')
 PROD_APPS = {
     'secrets-prod': ('ureka-eks-secrets-prod',),
     'services': ('ureka-eks-networkpolicy-prod', 'ureka-eks-data-prod',
-                 *(f'ureka-{service}-eks-prod' for service in SERVICES)),
+                 *(f'ureka-{service}-eks-prod' for service in env_services('prod'))),
     'ingress': ('ureka-prod-public-ingress',),
     'alb-policy': ('ureka-eks-networkpolicy-prod',),
 }
@@ -45,7 +45,7 @@ for environment in ('dev', 'prod'):
         f'ureka-eks-networkpolicy-{environment}': (
             environment, f'ureka-eks-{environment}', 'charts/ureka-networkpolicy'),
         **{f'ureka-{service}-eks-{environment}': (
-            environment, f'ureka-eks-{environment}', 'charts/ureka-backend') for service in SERVICES},
+            environment, f'ureka-eks-{environment}', 'charts/ureka-backend') for service in env_services(environment)},
     })
 
 SSO_FAILURE = re.compile(
@@ -330,7 +330,7 @@ class AutomatedUp(Live):
             # are staged, the policy app belongs exclusively to the alb-policy gate.
             policy = f'ureka-eks-networkpolicy-{env}'
             names = [policy, f'ureka-eks-data-{env}']
-            names += [f'ureka-{service}-eks-{env}' for service in SERVICES]
+            names += [f'ureka-{service}-eks-{env}' for service in env_services(env)]
             if env == 'prod':
                 root = self.app('ureka-eks-root')
                 parameters = root['spec']['source']['helm']['parameters']

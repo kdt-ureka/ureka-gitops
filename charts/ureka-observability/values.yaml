@@ -36,6 +36,11 @@ appMetrics:
   # chat 서비스의 전용 수집 자격 지원을 별도로 확인한 후에만 켠다. 업무 토큰을 복사하지 않음.
   chatEnabled: false
   tokenSecret: ureka-metrics-tokens
+# 카나리 자동 판단(gitops#48). 켜면 Argo Rollouts 컨트롤러 Pod가 Prometheus 9090에 들어올 수 있다. 기본은 끔.
+rolloutsAnalysis:
+  enabled: false
+  namespace: argo-rollouts
+  podName: argo-rollouts
 # EC2에서 미리 생성, admin-user/admin-password 키. Git에 값 없음.
 grafanaAdminSecret: ureka-grafana-admin
 # Alertmanager: 알림 규칙이 울릴 때 Discord로 보낸다. 기본은 꺼짐. 켜는 환경만 values에서 enabled: true로 둔다.

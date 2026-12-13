@@ -74,7 +74,13 @@ DOWN = (
     Step('destroy', 'EKS 전용 destroy', 'operate.py destroy-plan --confirm-cleanup … → 검토 → apply --review-dir … --confirm … --confirm-cleanup …; cleanup_gate 재검사. network/data/shared destroy 금지.', ('operate.py', 'destroy-plan')),
     Step('residue', '잔존 자원 확인', 'NAT/EIP/ENI/EBS 및 공개 입구 WAF/SG/인증서/DNS 잔존을 운영 문서대로 별도 확인. 자동 삭제 금지.'),
 )
-SERVICES = ('auth', 'chat', 'content', 'ops', 'recommend', 'frontend')
+SERVICES = ('auth', 'chat', 'content', 'ops', 'recommend', 'frontend', 'agent')
+# 일부 환경에만 있는 서비스. argocd/eks/apps/values.yaml의 services[].envs와 같아야 한다.
+SERVICE_ENVS = {'agent': ('dev',)}
+
+
+def env_services(env):
+    return [service for service in SERVICES if env in SERVICE_ENVS.get(service, ('dev', 'prod'))]
 SHUTDOWN_ENVS = ('dev', 'prod')
 ROOT_APP = 'ureka-eks-root'
 INGRESS_APP = 'ureka-prod-public-ingress'
@@ -82,7 +88,7 @@ APP_FINALIZER = 'resources-finalizer.argocd.argoproj.io'
 GITOPS_REPO = 'https://github.com/kdt-ureka/ureka-gitops.git'
 SHUTDOWN_APP_GROUPS = (
     {f'ureka-{service}-eks-{env}': (env, 'charts/ureka-backend')
-     for env in SHUTDOWN_ENVS for service in SERVICES},
+     for env in SHUTDOWN_ENVS for service in env_services(env)},
     {f'ureka-eks-{kind}-{env}': (env, path.format(env=env))
      for env in SHUTDOWN_ENVS for kind, path in (
          ('data', 'environments/eks/{env}/data'),
@@ -563,7 +569,7 @@ class Live(Operator):
             es = self.items('externalsecrets', env)
             return bool(a and healthy(a) and es and all(ready(s) for s in es))
         if key == 'services':
-            apps = [self.app(f'ureka-{s}-eks-{env}') for env in ('dev', 'prod') for s in SERVICES]
+            apps = [self.app(f'ureka-{s}-eks-{env}') for env in ('dev', 'prod') for s in env_services(env)]
             rollouts = [self.get('rollout', 'ureka-auth', env) for env in ('dev', 'prod')]
             return (all(a and healthy(a) for a in apps) and all(r and not r.get('status', {}).get('pauseConditions')
                     and r.get('status', {}).get('stableRS') and r['status'].get('stableRS') == r['status'].get('currentPodHash')

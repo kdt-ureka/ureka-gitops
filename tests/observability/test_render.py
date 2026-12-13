@@ -85,6 +85,18 @@ class ObservabilityRendering(unittest.TestCase):
                 self.assertEqual(peer['namespaceSelector']['matchLabels']['kubernetes.io/metadata.name'],'observability')
                 self.assertEqual(peer['podSelector']['matchLabels']['app.kubernetes.io/name'],'obs-prometheus')
 
+    def test_rollouts_path_to_prometheus_default_off_and_single_subject(self):
+        # 카나리 자동 판단(gitops#48): 기본은 길이 없고, 켜면 argo-rollouts 네임스페이스의 컨트롤러 Pod만 9090에 들어온다.
+        name='obs-rollouts-to-prometheus'
+        self.assertFalse([d for d in objects(self.enabled,'NetworkPolicy') if d['metadata']['name']==name])
+        on=[d for d in objects(render(('--set','rolloutsAnalysis.enabled=true')),'NetworkPolicy') if d['metadata']['name']==name]
+        self.assertEqual(len(on),1)
+        spec=on[0]['spec']
+        self.assertEqual(spec['podSelector'],{'matchLabels':{'app.kubernetes.io/name':'obs-prometheus'}})
+        self.assertEqual(len(spec['ingress']),1)
+        self.assertEqual(spec['ingress'][0]['ports'],[{'protocol':'TCP','port':9090}])
+        self.assertEqual(spec['ingress'][0]['from'],[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'argo-rollouts'}},'podSelector':{'matchLabels':{'app.kubernetes.io/name':'argo-rollouts'}}}])
+
     def test_scrape_tls_secret_files_labels_and_rules(self):
         cm=next(d for d in objects(self.enabled,'ConfigMap') if d['metadata']['name']=='obs-prometheus')
         cfg=yaml.safe_load(cm['data']['prometheus.yml']);jobs={j['job_name']:j for j in cfg['scrape_configs']}
@@ -94,7 +106,9 @@ class ObservabilityRendering(unittest.TestCase):
         for service in ('auth','content'):
             j=jobs['ureka-'+service]
             self.assertEqual(j['http_headers']['X-Internal-Token']['files'], ['/etc/metrics-tokens/'+service])
-            self.assertTrue({'namespace','pod'} <= {r.get('target_label') for r in j['relabel_configs']})
+            self.assertTrue({'namespace','pod','rollouts_pod_template_hash'} <= {r.get('target_label') for r in j['relabel_configs']})
+            # 카나리 자동 판단(gitops#48): 새 버전 파드를 고르는 라벨은 Rollout이 Pod에 붙인 rollouts-pod-template-hash에서 온다.
+            self.assertIn({'source_labels':['__meta_kubernetes_pod_label_rollouts_pod_template_hash'],'target_label':'rollouts_pod_template_hash'}, j['relabel_configs'])
         self.assertNotIn('ureka-chat',jobs)
         enabled = render(('--set', 'appMetrics.enabled=true', '--set', 'appMetrics.chatEnabled=true'))
         cm_chat=next(d for d in objects(enabled,'ConfigMap') if d['metadata']['name']=='obs-prometheus')

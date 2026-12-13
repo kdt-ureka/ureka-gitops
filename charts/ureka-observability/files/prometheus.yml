@@ -62,5 +62,9 @@ scrape_configs:
         target_label: namespace
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
+      # 카나리 자동 판단(gitops#48): Rollout이 만든 파드의 버전 표시(rollouts-pod-template-hash)를 지표에 붙인다.
+      # 이 라벨로 새 버전 파드의 5xx만 골라 묻는다. Deployment 파드는 이 라벨이 없어 아무것도 붙지 않는다.
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: rollouts_pod_template_hash
 {{- end }}
 {{- end }}

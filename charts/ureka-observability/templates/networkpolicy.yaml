@@ -27,6 +27,24 @@ spec:
     - from:
         - podSelector: {matchLabels: {app.kubernetes.io/name: obs-prometheus}}
       ports: [{protocol: TCP, port: 8080}]
+{{- if .Values.rolloutsAnalysis.enabled }}
+---
+# 카나리 자동 판단(gitops#48): Argo Rollouts 컨트롤러가 새 버전 5xx 비율을 Prometheus에 묻는 길.
+# argo-rollouts 네임스페이스 AND 컨트롤러 Pod 한 주체만 9090에 들어온다. 그 네임스페이스의 다른 Pod는 막힌다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: obs-rollouts-to-prometheus}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: obs-prometheus}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.rolloutsAnalysis.namespace }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ .Values.rolloutsAnalysis.podName }}}
+      ports: [{protocol: TCP, port: 9090}]
+{{- end }}
 {{- if .Values.appMetrics.enabled }}
 {{- $targets := list (list "auth" 9091) (list "content" 9091) }}
 {{- if .Values.appMetrics.chatEnabled }}

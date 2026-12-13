@@ -42,6 +42,9 @@ appMetrics:
   # 켜기 전에 prepare_metrics_tokens.py check로 chat 키와 양쪽 값 일치를 확인한다(scripts/eks/README.md).
   chatEnabled: true
   tokenSecret: ureka-metrics-tokens
+# 카나리 자동 판단(gitops#48): Argo Rollouts 컨트롤러 → Prometheus 9090 길을 연다(obs-rollouts-to-prometheus).
+rolloutsAnalysis:
+  enabled: true
 # monitoring 네임스페이스에 사람이 만든다(argocd/eks/observability-app.yaml 머리말). admin-user/admin-password 키. Git에 값 없음.
 grafanaAdminSecret: ureka-grafana-admin
 # 알림 전달: 규칙이 울리면 Alertmanager가 Discord로 보낸다. 웹훅 주소는 Git에 없다.
