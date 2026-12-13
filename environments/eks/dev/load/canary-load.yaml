@@ -1,0 +1,114 @@
+# 카나리 자동 판단(gitops#48) 시험용 부하. EKS dev에서 시험하는 동안만 손으로 적용하고 지운다(Argo CD 앱에 넣지 않는다).
+#   적용: kubectl --context ureka-eks apply -f environments/eks/dev/load/canary-load.yaml
+#   로그: kubectl --context ureka-eks -n ureka-load logs job/ureka-load -c auth   (content도 같음, 30초마다 누적 성공·실패)
+#   삭제: kubectl --context ureka-eks delete -f environments/eks/dev/load/canary-load.yaml
+# 새 파드가 2분에 100번 미만을 받으면 판단 불가라서, 서비스마다 초당 약 5번을 보낸다(옛 1 + 새 1이면 새 파드 몫이 2분에 약 300번).
+# wget을 요청마다 새로 실행해 연결을 다시 맺는다. 연결을 재사용하면 한 파드에만 몰린다.
+# 로그인이 필요 없는 조회만 부른다(auth 약관, content 선택지 목록). 데이터를 바꾸지 않는다.
+# dev가 아닌 네임스페이스에 둔다: dev-quota의 CPU 요청은 최대일 때 남는 양이 없다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ureka-load
+  labels:
+    app.kubernetes.io/part-of: ureka
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+# dev는 들어오는 연결이 기본 거부라, ureka-load의 부하 파드만 auth·content에 들어오게 연다. 위 삭제 명령으로 함께 지워진다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-canary-load
+  namespace: dev
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [ureka-auth, ureka-content]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ureka-load}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: ureka-load}
+      ports: [{protocol: TCP, port: 8080}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ureka-load
+  namespace: ureka-load
+  labels:
+    app.kubernetes.io/name: ureka-load
+    app.kubernetes.io/part-of: ureka
+spec:
+  backoffLimit: 0
+  # 스크립트가 DURATION_SECONDS(45분) 뒤 스스로 끝나 로그가 남는다. 아래는 그래도 안 끝날 때의 안전장치(이때는 파드와 로그가 지워진다).
+  activeDeadlineSeconds: 3000
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ureka-load
+        app.kubernetes.io/part-of: ureka
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 1
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: auth
+          # 데이터 계층 Redis와 같은 이미지(8.8.3-alpine). sh와 wget만 쓴다.
+          image: redis:8.8.3-alpine@sha256:cc9d0aecc235bda23e80287b5ef7c131cae443045b9a332d45932feb71a1e70e
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: URL, value: "http://ureka-auth.dev.svc.cluster.local/api/auth/v1/terms"}
+            - {name: DURATION_SECONDS, value: "2700"}
+            - {name: INTERVAL_SECONDS, value: "0.2"}
+            - {name: TZ, value: KST-9}
+          command:
+            - /bin/sh
+            - -c
+            - &load |
+              end=$(( $(date +%s) + DURATION_SECONDS ))
+              ok=0; fail=0; last=0
+              while [ "$(date +%s)" -lt "$end" ]; do
+                if wget -q -T 3 -O /dev/null "$URL"; then ok=$((ok+1)); else fail=$((fail+1)); fi
+                now=$(date +%s)
+                if [ $((now-last)) -ge 30 ]; then echo "$(date '+%F %T') KST ok=$ok fail=$fail"; last=$now; fi
+                sleep "$INTERVAL_SECONDS"
+              done
+              echo "$(date '+%F %T') KST 끝 ok=$ok fail=$fail"
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+        - name: content
+          image: redis:8.8.3-alpine@sha256:cc9d0aecc235bda23e80287b5ef7c131cae443045b9a332d45932feb71a1e70e
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: URL, value: "http://ureka-content.dev.svc.cluster.local/api/content/v1/catalogs"}
+            - {name: DURATION_SECONDS, value: "2700"}
+            - {name: INTERVAL_SECONDS, value: "0.2"}
+            - {name: TZ, value: KST-9}
+          command:
+            - /bin/sh
+            - -c
+            - *load
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
