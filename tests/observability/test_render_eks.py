@@ -145,9 +145,22 @@ class EksObservability(unittest.TestCase):
             policy = apps[f'ureka-eks-networkpolicy-{env}']
             self.assertEqual(param(policy, 'metrics.enabled'), [expected])
             self.assertEqual(param(policy, 'metrics.chatEnabled'), [expected])  # prod에는 지표 정책을 만들지 않는다
+            self.assertEqual(param(policy, 'metrics.recommendEnabled'), ['false'])  # recommend 수집은 아직 끔
         for name, app in apps.items():  # auth·content 말고는 지표 스위치를 받지 않는다.
             if 'networkpolicy' not in name and not any(f'ureka-{s}-eks-' in name for s in HTTP_METRICS_SERVICES):
                 self.assertEqual(param(app, 'metrics.enabled'), [], name)
+
+    def test_apps_recommend_policy_opens_dev_only_when_enabled(self):
+        out = subprocess.check_output(['helm', 'template', 'apps', 'argocd/eks/apps', '--set',
+                                       'ecrRegistry=000000000000.dkr.ecr.ap-northeast-2.amazonaws.com', '--set',
+                                       'networkPolicy.metrics.recommendEnabled=true'], cwd=ROOT, text=True)
+        apps = {d['metadata']['name']: d for d in yaml.safe_load_all(out) if d and d['kind'] == 'Application'}
+        for env, expected in (('dev', 'true'), ('prod', 'false')):
+            app = apps[f'ureka-eks-networkpolicy-{env}']
+            sources = app['spec'].get('sources') or [app['spec']['source']]
+            values = [p['value'] for s in sources for p in s.get('helm', {}).get('parameters', [])
+                      if p['name'] == 'metrics.recommendEnabled']
+            self.assertEqual(values, [expected], env)
 
     def test_backend_reads_the_prepared_token_secret(self):
         for service in HTTP_METRICS_SERVICES:

@@ -162,7 +162,7 @@ python3 scripts/eks/prepare_metrics_tokens.py delete
 
 - `monitoring` 네임스페이스는 관측 앱을 처음 Sync할 때 생긴다. 그 전에는 2번이 멈춘다. 네임스페이스를 먼저 만들어 두거나(승인된 절차), chat 수집을 끈 채 관측을 먼저 올린 뒤 Secret을 만든다.
 - **순서(기동 때 처음부터 5개로):** `create`(5개) → `check`("준비됨"과 서비스별 "양쪽 같음" 모두) → 그다음 관측 Sync. EKS는 chat 수집이 켜져 있어 collector의 chat 키가 필수다. recommend 수집(`recommendEnabled`)은 꺼져 있어 recommend 키는 아직 마운트하지 않는다.
-- **구 도구로 3·4개만 만든 클러스터를 5개로 맞출 때:** `create`는 하나라도 있으면 멈춘다. `check`로 상태를 보고, 승인을 받아 `create --recreate`(auth·content Pod 재시작이 따르고 auth는 카나리 승인이 걸린다) → `check` → auth·content·chat Pod 재시작 → 관측 Sync 순서로 한다. **chat 수집을 켜는 PR(`chatEnabled: true`)을 Sync하기 전에 collector에 chat 키가 있고 양쪽 값이 같은지 먼저 확인한다.** 없으면 새 Prometheus Pod가 필수 볼륨(chat 키)을 마운트하지 못해 auth·content 수집과 규칙 평가까지 준비되지 않는다.
+- **구 도구로 3·4개만 만든 클러스터를 5개로 맞출 때:** `create`는 하나라도 있으면 멈춘다. `check`로 상태를 보고, 승인을 받아 `create --recreate`(auth·content Pod 재시작이 따르고 auth는 카나리 승인이 걸린다) → `check` → auth·content·chat·recommend Pod 재시작 → 관측 Sync 순서로 한다. **chat 수집을 켜는 PR(`chatEnabled: true`)을 Sync하기 전에 collector에 chat 키가 있고 양쪽 값이 같은지 먼저 확인한다.** 없으면 새 Prometheus Pod가 필수 볼륨(chat 키)을 마운트하지 못해 auth·content 수집과 규칙 평가까지 준비되지 않는다.
 - **recommend 수집을 켜는 순서:** 토큰은 Pod가 뜰 때만 읽는다. `check`로 5개·양쪽 값 일치를 확인 → Secret보다 먼저 뜬 recommend Pod는 다시 띄운다(선택 참조라 빈 값으로 떠 있다) → 지표 주소가 있는 recommend 이미지가 반영됐는지 확인 → 관측 `appMetrics.recommendEnabled`와 `argocd/eks/apps`의 `networkPolicy.metrics.recommendEnabled`를 함께 켠다 → 관측 Sync → Prometheus에서 `up{job="ureka-recommend"}`가 1인지 확인. collector에 recommend 키가 없는데 켜면 새 Prometheus Pod가 마운트에 실패해 다른 수집·알림까지 멈춘다.
 - 두 스위치는 각각 같은 8000 허용 정책을 만든다(합집합). 한쪽만 켜도 길이 열리므로, 끌 때는 둘 다 `false`인지 확인한다.
 - chat Pod가 임시로 0개인 동안(#146)에는 chat 재시작 단계에서 replicas를 임의로 올리지 않는다. 승인된 이미지 승격 순서를 따른다.
