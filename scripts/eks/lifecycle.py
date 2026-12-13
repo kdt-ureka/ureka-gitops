@@ -54,7 +54,7 @@ UP = (
     Step('prod-db', 'prod DB 부트스트랩', 'bootstrap_prod_db.py apply --confirm-env prod; 완료·임시 자원 정리까지 기존 도구가 검사.', ('bootstrap_prod_db.py', 'apply')),
     Step('secrets-dev', 'dev 비밀 앱·ExternalSecret Ready', 'register_secrets_app.py apply --env dev --confirm-env dev', ('register_secrets_app.py', 'apply', '--env', 'dev')),
     Step('secrets-prod', 'prod 비밀 앱·ExternalSecret Ready', 'register_secrets_app.py apply --env prod --confirm-env prod', ('register_secrets_app.py', 'apply', '--env', 'prod')),
-    Step('services', 'dev 정상·prod 수동 Sync·auth 승격', 'ExternalSecret Ready 후 prod 앱을 사람이 Sync. 양 환경 auth 카나리를 확인·승격. 모든 서비스 Synced/Healthy 확인.'),
+    Step('services', 'dev 정상·prod 수동 Sync·auth 승격', 'ExternalSecret Ready 후 prod 앱을 사람이 Sync. prod auth 카나리를 확인·승격. dev auth·content는 자동 판단이며 멈췄을 때만 승격. 모든 서비스 Synced/Healthy 확인.'),
     Step('content', 'prod content 복사', 'copy_prod_content.py apply --confirm-env prod; 기존 prod 데이터가 있으면 --verify-existing로 대조만 수행(재복사 없음).', ('copy_prod_content.py', 'apply')),
     Step('public-infra', '공개 입구 testers 인프라', 'public_enabled=true, public_access_mode=testers, public_dns_enabled=false로 operate.py plan → 검토 → apply. open은 별도 공개 승인.', ('operate.py', 'plan')),
     Step('lbc', 'ALB 컨트롤러 등록·Sync', 'register_lbc_app.py check 후 apply --confirm-cluster …; Argo CD에서 컨트롤러 직접 Sync.', ('register_lbc_app.py', 'apply')),
@@ -77,6 +77,8 @@ DOWN = (
 SERVICES = ('auth', 'chat', 'content', 'ops', 'recommend', 'frontend', 'agent')
 # 일부 환경에만 있는 서비스. argocd/eks/apps/values.yaml의 services[].envs와 같아야 한다.
 SERVICE_ENVS = {'agent': ('dev',)}
+# 카나리(Rollout)로 배포하는 서비스. environments/eks/<env>의 rollout.enabled와 같아야 한다.
+CANARY_SERVICES = {'dev': ('auth', 'content'), 'prod': ('auth',)}
 
 
 def env_services(env):
@@ -626,7 +628,7 @@ class Live(Operator):
             return bool(a and healthy(a) and es and all(ready(s) for s in es))
         if key == 'services':
             apps = [self.app(f'ureka-{s}-eks-{env}') for env in ('dev', 'prod') for s in env_services(env)]
-            rollouts = [self.get('rollout', 'ureka-auth', env) for env in ('dev', 'prod')]
+            rollouts = [self.get('rollout', f'ureka-{s}', env) for env in ('dev', 'prod') for s in CANARY_SERVICES[env]]
             return (all(a and healthy(a) for a in apps) and all(r and not r.get('status', {}).get('pauseConditions')
                     and r.get('status', {}).get('stableRS') and r['status'].get('stableRS') == r['status'].get('currentPodHash')
                     and str(r['status'].get('observedGeneration')) == str(r['metadata']['generation']) for r in rollouts))
