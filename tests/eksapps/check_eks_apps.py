@@ -263,6 +263,11 @@ def check_shape(env, svc):
             errors.append(f"dev: {name} replicas={replicas}(dev는 모두 1, chat-worker만 2, chat·chat-worker는 잠시 0 허용)")
     if env == "prod" and auth and auth["spec"].get("replicas") != 2:
         errors.append("prod: auth는 2개(50% 카나리)여야 한다")
+    # Deployment ↔ Rollout을 바꿀 때 HPA가 없는 대상을 가리키면 개수가 늘지 않는다.
+    for h in (o for o in svc if o.get("kind") == "HorizontalPodAutoscaler"):
+        ref = h["spec"]["scaleTargetRef"]
+        if by_name.get(ref["name"], {}).get("kind") != ref["kind"]:
+            errors.append(f"{env}: HPA {h['metadata']['name']}의 대상 {ref['kind']}/{ref['name']}이 없다")
     for o in workloads(svc):
         for c in containers(o):
             if "@sha256:" not in c.get("image", ""):
