@@ -116,7 +116,8 @@ def check_projects(apps):
         if spec.get("clusterResourceWhitelist"):
             errors.append(f"ureka-eks-{env}: 클러스터 범위 자원을 허용하면 안 된다")
         allowed = {(w.get("group", ""), w["kind"]) for w in spec.get("namespaceResourceWhitelist") or []}
-        bad = allowed & FORBIDDEN_IN_ENV_PROJECT
+        # ServiceAccount는 chat SQS(IRSA, gitops#53)용으로 dev 프로젝트에만 열 수 있다. prod는 계속 금지.
+        bad = allowed & (FORBIDDEN_IN_ENV_PROJECT - ({("", "ServiceAccount")} if env == "dev" else set()))
         if bad:
             errors.append(f"ureka-eks-{env}: 업무 프로젝트에 허용하면 안 되는 종류: {sorted(bad)}")
         if not (spec.get("orphanedResources") or {}).get("warn"):

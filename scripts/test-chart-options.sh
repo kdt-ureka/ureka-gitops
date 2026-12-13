@@ -151,6 +151,19 @@ expect "turnstile Secret 누락 복구 상태: 스위치 false·비밀키 선택
 off="$(helm template t "$chart" -f environments/base/ureka-auth.yaml -f environments/eks/prod/ureka-auth.yaml --set "image.registry=$reg" --set-string envOverrides.TURNSTILE_ENABLED=false)"
 expect "turnstile false만 바꾸면 비밀키 필수 참조가 남는다(Secret이 없으면 복구 안 됨)" "$off" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | map(select(.name=="TURNSTILE_SECRET_KEY"))[0].valueFrom.secretKeyRef.optional==false'
 
+# 11) serviceAccount(gitops#53 IRSA): 기본은 아무것도 안 만들고, create=true면 역할 ARN 주석이 있는 ServiceAccount + Pod 연결. 토큰은 계속 안 넣는다
+role=arn:aws:iam::123456789012:role/ureka-eks-chat-sqs-api
+off="$(render tests/chart/api-with-migration.yaml)"
+expect "serviceAccount 기본: ServiceAccount·serviceAccountName 없음" "$off" 'select(.kind=="Deployment") | .spec.template.spec | has("serviceAccountName") | not'
+[ "$(printf '%s\n' "$off" | yq ea 'select(.kind=="ServiceAccount") | .kind' - | grep -vc '^---$' || true)" = 0 ] && ok "serviceAccount 기본: ServiceAccount 없음" || fail "serviceAccount 기본: ServiceAccount가 나왔다"
+on="$(render tests/chart/api-with-migration.yaml --set serviceAccount.create=true --set "serviceAccount.roleArn=${role}")"
+expect "serviceAccount 켬: 역할 ARN 주석·토큰 미탑재" "$on" 'select(.kind=="ServiceAccount") | ((.metadata.annotations["eks.amazonaws.com/role-arn"]=="'"${role}"'") and (.automountServiceAccountToken==false))'
+sa_name="$(printf '%s\n' "$on" | yq ea 'select(.kind=="ServiceAccount") | .metadata.name' - | grep -v '^---$')"
+dep_sa="$(printf '%s\n' "$on" | yq ea 'select(.kind=="Deployment") | .spec.template.spec.serviceAccountName' - | grep -v '^---$')"
+[ -n "$sa_name" ] && [ "$sa_name" = "$dep_sa" ] && ok "serviceAccount 켬: ServiceAccount와 Deployment 계정 이름이 같음" || fail "serviceAccount 켬: 이름이 다르다(${sa_name} / ${dep_sa})"
+must_render_fail "serviceAccount 켰는데 roleArn 없음" -f tests/chart/api-with-migration.yaml --set serviceAccount.create=true
+must_render_fail "serviceAccount roleArn 형식 틀림" -f tests/chart/api-with-migration.yaml --set serviceAccount.create=true --set serviceAccount.roleArn=not-an-arn
+
 # 12) 카나리 자동 판단(gitops#48): analysis를 켜면 AnalysisTemplate이 생기고, 새 버전 파드 5xx 비율을 묻는다
 out="$(render environments/kind/ureka-auth.yaml -f tests/chart/rollout-canary.yaml -f tests/chart/rollout-analysis.yaml)"
 [ "$(kinds "$out")" = "Service,AnalysisTemplate,Rollout" ] && ok "analysis: Service+AnalysisTemplate+Rollout" || fail "analysis: 종류 $(kinds "$out")"
