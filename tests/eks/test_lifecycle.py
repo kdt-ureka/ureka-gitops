@@ -226,11 +226,14 @@ class ShutdownPreparation(unittest.TestCase):
     def setUp(self):
         self.live = object.__new__(lc.Live)
         self.live.args = args(direction='down')
+        sleeper = patch.object(lc.time, 'sleep')
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
 
-    def app(self, name):
+    def app(self, name, **metadata):
         namespace, path = lc.SHUTDOWN_APPS[name]
         return {
-            'metadata': {'name': name, 'uid': 'uid', 'resourceVersion': '2'},
+            'metadata': {'name': name, 'uid': 'uid', 'resourceVersion': '2', **metadata},
             'spec': {'destination': {'server': 'https://kubernetes.default.svc', 'namespace': namespace},
                      'source': {'repoURL': lc.GITOPS_REPO, 'path': path, 'targetRevision': 'main'}},
         }
@@ -255,8 +258,73 @@ class ShutdownPreparation(unittest.TestCase):
         self.live.delete_shutdown_app(lc.INGRESS_APP)
         patch, delete = [call.args for call in self.live.run.call_args_list]
         self.assertIn('patch', patch[0])
-        self.assertEqual(json.loads(patch[1])[1]['value'], [lc.APP_FINALIZER])
-        self.assertEqual(json.loads(delete[1])['preconditions']['resourceVersion'], '3')
+        self.assertEqual([op['path'] for op in json.loads(patch[1])],
+                         ['/metadata/uid', '/metadata/resourceVersion', '/metadata/finalizers'])
+        self.assertEqual(json.loads(patch[1])[2]['value'], [lc.APP_FINALIZER])
+        self.assertEqual(json.loads(delete[1])['preconditions'], {'uid': 'uid', 'resourceVersion': '3'})
+
+    def test_delete_conflict_rereads_and_retries_with_fresh_version(self):
+        name = lc.INGRESS_APP
+        finalized = lambda version: self.app(name, finalizers=[lc.APP_FINALIZER], resourceVersion=version)
+        self.live.app = Mock(side_effect=[self.app(name), finalized('4')])
+        self.live.run = Mock(side_effect=[json.dumps(finalized('3')), SafeError('conflict'), ''])
+        self.live.delete_shutdown_app(name)
+        calls = [call.args for call in self.live.run.call_args_list]
+        self.assertEqual(['patch' in c[0] for c in calls], [True, False, False])
+        self.assertEqual(json.loads(calls[-1][1])['preconditions'], {'uid': 'uid', 'resourceVersion': '4'})
+
+    def test_patch_conflict_is_retried(self):
+        name = lc.INGRESS_APP
+        self.live.app = Mock(side_effect=[self.app(name), self.app(name, resourceVersion='5')])
+        updated = self.app(name, finalizers=[lc.APP_FINALIZER], resourceVersion='6')
+        self.live.run = Mock(side_effect=[SafeError('conflict'), json.dumps(updated), ''])
+        self.live.delete_shutdown_app(name)
+        self.assertEqual(json.loads(self.live.run.call_args.args[1])['preconditions']['resourceVersion'], '6')
+
+    def test_retry_stops_when_app_is_already_gone_or_deleting(self):
+        name = lc.ROOT_APP
+        for second in (None, self.app(name, deletionTimestamp='now')):
+            self.live.app = Mock(side_effect=[self.app(name), second])
+            self.live.run = Mock(side_effect=SafeError('lost response'))
+            self.live.delete_shutdown_app(name)
+            self.live.run.assert_called_once()
+
+    def test_retry_never_deletes_a_recreated_or_changed_app(self):
+        name = lc.ROOT_APP
+        for second in (self.app(name, uid='other'), self.app(name, finalizers=['unexpected'])):
+            self.live.app = Mock(side_effect=[self.app(name), second])
+            self.live.run = Mock(side_effect=SafeError('conflict'))
+            with self.assertRaises(lc.ShutdownPreparationError):
+                self.live.delete_shutdown_app(name)
+            self.live.run.assert_called_once()
+
+    def test_cascade_delete_requires_the_finalizer_after_patch(self):
+        self.live.app = Mock(return_value=self.app(lc.INGRESS_APP))
+        self.live.run = Mock(return_value=json.dumps(self.app(lc.INGRESS_APP)))
+        with self.assertRaises(lc.ShutdownPreparationError):
+            self.live.delete_shutdown_app(lc.INGRESS_APP)
+        self.live.run.assert_called_once()
+
+    def test_final_read_still_verifies_uid_and_source(self):
+        name = lc.ROOT_APP
+        recreated = self.app(name, uid='other', deletionTimestamp='now')
+        foreign = self.app(name, deletionTimestamp='now')
+        foreign['spec']['source']['path'] = 'elsewhere'
+        for last in (recreated, foreign):
+            self.live.app = Mock(side_effect=[self.app(name)] * lc.DELETE_ATTEMPTS + [last])
+            self.live.run = Mock(side_effect=SafeError('conflict'))
+            with self.assertRaises(lc.ShutdownPreparationError):
+                self.live.delete_shutdown_app(name)
+        self.live.app = Mock(side_effect=[self.app(name)] * lc.DELETE_ATTEMPTS
+                             + [self.app(name, deletionTimestamp='now')])
+        self.live.delete_shutdown_app(name)
+
+    def test_delete_gives_up_after_bounded_attempts(self):
+        self.live.app = Mock(return_value=self.app(lc.ROOT_APP))
+        self.live.run = Mock(side_effect=SafeError('conflict'))
+        with self.assertRaises(lc.ShutdownPreparationError):
+            self.live.delete_shutdown_app(lc.ROOT_APP)
+        self.assertEqual(self.live.run.call_count, lc.DELETE_ATTEMPTS)
 
     def test_chat_accepts_both_expected_releases(self):
         name = 'ureka-chat-eks-dev'
@@ -308,6 +376,39 @@ class DataDetachPlan(unittest.TestCase):
 
     def test_unknown_after_value_is_rejected(self):
         self.change['after_unknown']['ingress'][0]['security_groups'] = [True]
+        with self.assertRaises(SafeError):
+            lc.check_data_detach_plan(self.plan, 'sg-rds', 'sg-node')
+
+    def drift(self, before, after, address='aws_db_instance.this', actions=('update',)):
+        self.plan['resource_drift'] = [{'mode': 'managed', 'address': address, 'change': {
+            'actions': list(actions), 'before': before, 'after': after}}]
+
+    def test_rds_backup_time_and_backup_status_drift_are_allowed(self):
+        base = {'status': 'available', 'latest_restorable_time': 't1', 'instance_class': 'small'}
+        for after in (dict(base, latest_restorable_time='t2'),
+                      dict(base, latest_restorable_time='t2', status='backing-up')):
+            self.drift(base, after)
+            lc.check_data_detach_plan(self.plan, 'sg-rds', 'sg-node')
+
+    def test_other_drift_is_rejected_without_values(self):
+        base = {'status': 'available', 'latest_restorable_time': 't1', 'instance_class': 'private-old'}
+        later = dict(base, latest_restorable_time='t2')
+        for case in (
+            dict(before=base, after=dict(later, instance_class='private-new')),
+            dict(before=base, after=dict(later, status='modifying')),
+            dict(before=base, after=None, actions=('delete',)),
+            dict(before=base, after=later, address='aws_security_group.rds'),
+        ):
+            self.drift(**case)
+            with self.assertRaises(lc.ShutdownPreparationError) as raised:
+                lc.check_data_detach_plan(self.plan, 'sg-rds', 'sg-node')
+            self.assertIn('drift', str(raised.exception))
+            self.assertNotIn('private-', str(raised.exception))
+
+    def test_allowed_drift_does_not_allow_a_second_change(self):
+        self.drift({'latest_restorable_time': 't1'}, {'latest_restorable_time': 't2'})
+        self.plan['resource_changes'].append(
+            {'mode': 'managed', 'address': 'aws_db_instance.this', 'change': {'actions': ['update']}})
         with self.assertRaises(SafeError):
             lc.check_data_detach_plan(self.plan, 'sg-rds', 'sg-node')
 
@@ -473,6 +574,22 @@ class DNSResumeWorkflow(unittest.TestCase):
 
 
 class PlanAndCli(unittest.TestCase):
+    def test_missing_inputs_are_named_before_any_call(self):
+        names = ('UREKA_EXPECTED_ACCOUNT_ID', 'UREKA_CURRENT_IPV4')
+        values = {'UREKA_EXPECTED_ACCOUNT_ID': '123456789012', 'UREKA_CURRENT_IPV4': '203.0.113.8'}
+        for direction in ('up', 'down'):
+            for absent in (names[:1], names[1:], names):
+                env = {k: v for k, v in values.items() if k not in absent}
+                with patch.dict(os.environ, env, clear=True), \
+                        patch.object(lc, 'Live', side_effect=AssertionError('must not initialize')), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(lc.main([direction, '--profile', 'fixture']), 1)
+                text = err.getvalue()
+                for name in names:
+                    self.assertEqual(name in text.splitlines()[0], name in absent)
+                for value in values.values():
+                    self.assertNotIn(value, text)
+
     def test_plan_only_has_zero_external_calls_or_state_writes(self):
         with patch.object(lc, 'Live', side_effect=AssertionError('must not initialize')), patch.object(lc, 'save', side_effect=AssertionError('must not write')):
             for direction in ('up', 'down'):
