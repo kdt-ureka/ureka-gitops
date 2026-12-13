@@ -28,7 +28,7 @@ rollout:
     prometheusAddress: ""
     # 새 파드가 뜨고 이만큼 기다린 뒤 묻기 시작한다(숫자가 쌓일 때까지).
     initialDelay: 2m
-    # 묻는 간격과 횟수. 다 통과하면 initialDelay + interval × (count - 1) 뒤 다음 단계로 간다(기본값이면 6분).
+    # 묻는 간격과 횟수. 끝까지 실패가 failureLimit 이하면 initialDelay + interval × (count - 1) 뒤 다음 단계로 간다(기본값이면 6분).
     interval: 1m
     count: 5
     # 실패를 몇 번까지 봐주나. 1이면 두 번째 실패에서 중단한다.
