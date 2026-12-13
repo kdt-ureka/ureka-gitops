@@ -335,6 +335,37 @@ class AutomatedUpTests(TestCase):
         self.assertFalse(self.live.services('services', REVISION))
         self.assertTrue(all(call.args[1].endswith('-dev') for call in self.live.sync_app.call_args_list))
 
+    def test_dev_content_pause_is_reported_without_waiting_for_the_timeout(self):
+        # 실제 sync_app을 쓴다. 앱이 Suspended여도 대기 제한까지 기다리지 않아야 한다.
+        def app(name):
+            found = application(name, status='Synced')
+            if name == 'ureka-content-eks-dev':
+                found['status']['health']['status'] = 'Suspended'
+            return found
+
+        done = {'metadata': {'generation': 1}, 'status': {
+            'stableRS': 'hash', 'currentPodHash': 'hash', 'observedGeneration': '1'}}
+        self.live.app = Mock(side_effect=app)
+        self.live.run = Mock()
+        self.live.get = Mock(side_effect=lambda kind, name, env: (
+            {'status': {'pauseConditions': [{}]}} if name == 'ureka-content' else done))
+        self.assertFalse(self.live.services('services', REVISION))
+        self.assertIn('dev content 카나리가 멈췄습니다', self.output.getvalue())
+        self.assertNotIn('dev auth 카나리', self.output.getvalue())
+        self.assertEqual(self.live.poll_seconds, 0)
+        self.assertTrue(all(call.args[0].endswith('-dev') for call in self.live.app.call_args_list))
+        self.live.run.assert_not_called()
+
+    def test_canary_services_match_the_environment_values(self):
+        for env in ('dev', 'prod'):
+            enabled = []
+            for service in lc.env_services(env):
+                values = lc.ROOT / f'environments/eks/{env}/ureka-{service}.yaml'
+                if REAL_RUN(['yq', '.rollout.enabled', str(values)], check=True,
+                            capture_output=True, text=True).stdout.strip() == 'true':
+                    enabled.append(service)
+            self.assertEqual(sorted(enabled), sorted(lc.CANARY_SERVICES[env]))
+
     def test_services_wait_only_for_apps_the_chart_creates(self):
         self.live.app = Mock(return_value=application('ureka-eks-root', parameters=[]))
         self.live.sync_app = Mock(return_value=True)

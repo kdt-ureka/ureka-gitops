@@ -10,7 +10,7 @@ import sys
 import time
 
 from bootstrap_argocd import verify_destination
-from lifecycle import Live, REGION, ROOT, SafeError, cidr_patch, env_services, save
+from lifecycle import CANARY_SERVICES, Live, REGION, ROOT, SafeError, cidr_patch, env_services, save
 from register_lbc_app import Register as RegisterLbc
 from register_root_app import Register as RegisterRoot
 from register_secrets_app import Register as RegisterSecrets
@@ -90,7 +90,7 @@ def plan_hint(step):
         'root': '기존 등록 도구 사용. root·restricted 네임스페이스 준비 확인',
         'secrets-dev': 'dev 비밀 앱 등록·자동 Sync·ExternalSecret Ready 대기',
         'secrets-prod': '단계·커밋 별도 승인 후 prod 비밀 앱 등록·Sync·ExternalSecret Ready 대기',
-        'services': 'dev 먼저 확인. 단계·커밋 별도 승인 후 prod 업무·data·기본 정책 Sync. auth 카나리 승격은 운영자가 승인',
+        'services': 'dev 먼저 확인. 단계·커밋 별도 승인 후 prod 업무·data·기본 정책 Sync. prod auth와 멈춘 dev auth·content 카나리 승격은 운영자가 승인',
         'lbc': '공개 인프라 적용 확인 후 기존 등록 도구 사용. LBC Sync·준비 확인',
         'ingress': '단계·커밋 별도 승인 후 공개 Ingress 등록·Sync·ALB 확인',
         'alb-policy': '단계·커밋 별도 승인 후 검증한 ALB CIDR 주입·prod 정책 Sync',
@@ -340,24 +340,26 @@ class AutomatedUp(Live):
                     if spec.get('podSelector') != {} or spec.get('policyTypes') != ['Ingress'] or spec.get('ingress'):
                         raise AutomationError('ALB 정책 전환 전에 prod 기본 수신 차단 정책을 확인하세요.')
                     names.remove(policy)
+            canaries = {f'ureka-{service}-eks-{env}': service for service in CANARY_SERVICES[env]}
             pending = [name for name in names if not self.sync_app(
-                key, name, revision, allow_suspended=name == f'ureka-auth-eks-{env}')]
+                key, name, revision, allow_suspended=name in canaries)]
             if env == 'prod' and pending and not self.approve(key, revision):
                 return False
             for name in pending:
                 self.wait_app(key, name, revision, request=env == 'prod',
-                              allow_suspended=name == f'ureka-auth-eks-{env}')
-            if not self.auth_ready(key, env):
-                return False
-            self.wait_app(key, f'ureka-auth-eks-{env}', revision)
+                              allow_suspended=name in canaries)
+            for name, service in canaries.items():
+                if not self.canary_ready(key, env, service):
+                    return False
+                self.wait_app(key, name, revision)
         return True
 
-    def auth_ready(self, key, env):
+    def canary_ready(self, key, env, service):
         paused = False
 
         def ready_or_paused():
             nonlocal paused
-            rollout = self.get('rollout', 'ureka-auth', env) or {}
+            rollout = self.get('rollout', f'ureka-{service}', env) or {}
             status = rollout.get('status', {})
             paused = bool(status.get('pauseConditions'))
             return paused or (
@@ -368,7 +370,8 @@ class AutomatedUp(Live):
 
         self.wait(key, ready_or_paused)
         if paused:
-            print(f'{env} auth 카나리 상태를 검토한 뒤 기존 Rollouts CLI로 승격하고 같은 실행 ID로 재개하세요.')
+            how = '기존 Rollouts CLI' if env == 'prod' else 'Argo CD의 Promote-Full'
+            print(f'{env} {service} 카나리가 멈췄습니다. 상태를 검토한 뒤 {how}로 승격하고 같은 실행 ID로 재개하세요.', flush=True)
         return not paused
 
     def revision(self, state, path):

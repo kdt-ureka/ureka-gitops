@@ -162,7 +162,7 @@ python3 scripts/eks/prepare_metrics_tokens.py delete
 
 - `monitoring` 네임스페이스는 관측 앱을 처음 Sync할 때 생긴다. 그 전에는 2번이 멈춘다. 네임스페이스를 먼저 만들어 두거나(승인된 절차), chat 수집을 끈 채 관측을 먼저 올린 뒤 Secret을 만든다.
 - **순서(기동 때 처음부터 5개로):** `create`(5개) → `check`("준비됨"과 서비스별 "양쪽 같음" 모두) → 그다음 관측 Sync. EKS는 chat 수집이 켜져 있어 collector의 chat 키가 필수다. recommend 수집(`recommendEnabled`)은 꺼져 있어 recommend 키는 아직 마운트하지 않는다.
-- **구 도구로 3·4개만 만든 클러스터를 5개로 맞출 때:** `create`는 하나라도 있으면 멈춘다. `check`로 상태를 보고, 승인을 받아 `create --recreate`(auth·content Pod 재시작이 따르고 auth는 카나리 승인이 걸린다) → `check` → auth·content·chat·recommend Pod 재시작 → 관측 Sync 순서로 한다. **chat 수집을 켜는 PR(`chatEnabled: true`)을 Sync하기 전에 collector에 chat 키가 있고 양쪽 값이 같은지 먼저 확인한다.** 없으면 새 Prometheus Pod가 필수 볼륨(chat 키)을 마운트하지 못해 auth·content 수집과 규칙 평가까지 준비되지 않는다.
+- **구 도구로 3·4개만 만든 클러스터를 5개로 맞출 때:** `create`는 하나라도 있으면 멈춘다. `check`로 상태를 보고, 승인을 받아 `create --recreate`(auth·content Pod 재시작이 따른다. dev auth·content 카나리가 시작되면 스스로 판단하고, 요청이 적어 멈추면 사람이 승격한다) → `check` → auth·content·chat·recommend Pod 재시작 → 관측 Sync 순서로 한다. **chat 수집을 켜는 PR(`chatEnabled: true`)을 Sync하기 전에 collector에 chat 키가 있고 양쪽 값이 같은지 먼저 확인한다.** 없으면 새 Prometheus Pod가 필수 볼륨(chat 키)을 마운트하지 못해 auth·content 수집과 규칙 평가까지 준비되지 않는다.
 - **recommend 수집을 켜는 순서:** 토큰은 Pod가 뜰 때만 읽는다. `check`로 5개·양쪽 값 일치를 확인 → Secret보다 먼저 뜬 recommend Pod는 다시 띄운다(선택 참조라 빈 값으로 떠 있다) → 지표 주소가 있는 recommend 이미지가 반영됐는지 확인 → 관측 `appMetrics.recommendEnabled`와 `argocd/eks/apps`의 `networkPolicy.metrics.recommendEnabled`를 함께 켠다 → 관측 Sync → Prometheus에서 `up{job="ureka-recommend"}`가 1인지 확인. collector에 recommend 키가 없는데 켜면 새 Prometheus Pod가 마운트에 실패해 다른 수집·알림까지 멈춘다.
 - 두 스위치는 각각 같은 8000 허용 정책을 만든다(합집합). 한쪽만 켜도 길이 열리므로, 끌 때는 둘 다 `false`인지 확인한다.
 - chat Pod가 임시로 0개인 동안(#146)에는 chat 재시작 단계에서 replicas를 임의로 올리지 않는다. 승인된 이미지 승격 순서를 따른다.
@@ -225,7 +225,7 @@ backend 초기화 후에도 이 대조를 다시 수행하며, 다르면 정리 
 | data SG·dev 비밀 복사 | 안내한 기존 Terraform 절차를 직접 실행. 복사는 EC2 SSM에서 `scripts/ec2/copy_eks_dev_secrets.py copy`를 사용. DB/SG 교체 없는 plan 확인·apply는 사람이 담당. 복사 스위치는 false로 되돌리고 적용 |
 | Argo CD·root·비밀 앱·prod DB·복사·LBC | 첫 미완료 단계에 `--execute 단계`와 기존 `--confirm-cluster` 또는 `--confirm-env`를 명시하면 **해당 단계 하나만** 실행. 기존 도구의 검사·승인 인자를 그대로 전달 |
 | Rollouts·ESO·초기 admin 비밀 | 기존 앱 등록·사람 Sync. 초기 비밀을 키체인에 저장 후 초기 Secret 삭제. 도구는 컨트롤러/CRD 준비와 Secret 부재 확인 |
-| prod 서비스·공개 Ingress·prod 정책 | 사람이 Argo CD에서 Sync. auth 카나리도 확인·승격. 도구가 Sync·Health와 pause 상태를 확인한 뒤 진행 |
+| prod 서비스·공개 Ingress·prod 정책 | 사람이 Argo CD에서 Sync. prod auth 카나리도 확인·승격(dev auth·content는 자동 판단, 멈췄을 때만 사람이 승격). 도구가 Sync·Health와 pause 상태를 확인한 뒤 진행 |
 | ALB CIDR | `--execute alb-policy --confirm-cluster ureka-eks`. ALB SG/WAF 검증 후 서브넷을 안전한 JSON 입력으로 조회. 기존 값이 같으면 주입 생략, 다르거나 중복이면 중단. JSON Patch test로 동시 중복 추가 차단 |
 | 공개 open 전환 | 지원하지 않음. testers 유지. 공개 게이트·파트장 승인 후 별도 절차 |
 | 연결 수 | PM과 정한 `UREKA_DB_CONNECTION_LIMIT` 필요. 최근 5분 DatabaseConnections Maximum이 없거나 상한 초과면 완료하지 않음 |
@@ -378,9 +378,13 @@ python3 scripts/eks/lifecycle.py up --automate-up --confirm-cluster ureka-eks --
   `services` 단계의 승인값 하나가 prod `networkpolicy`·`data`·업무 앱 6개의 Sync를 함께 허용한다.
   승인값은 다음 단계에 적용되지 않는다. 재개 시 아직 요청하지 않은 Sync가
   남아 있으면 해당 단계의 승인값을 다시 넘긴다.
-- dev와 prod의 auth 카나리가 일시 정지되면 상태를 확인하고 운영자가 승인한 뒤
-  기존 Rollouts CLI로 해당 환경의 카나리를 승격한다. dev 카나리가 완료된 뒤에
-  prod 서비스 Sync로 진행한다.
+- dev auth·content 카나리는 새 파드의 5xx 비율로 스스로 승격·중단한다(약 6분). 새 파드 요청이
+  2분에 100번 미만이면 판단하지 못하고 멈춘다. 도구가 멈춘 서비스를 알려 주면 상태를 확인하고
+  Argo CD의 Promote-Full로 승격한 뒤 같은 실행 ID로 재개한다. Resume은 승격이 아니라 판단을
+  처음부터 다시 한다. Promote-Full로 넘긴 것은 자동 판단 통과로 치지 않는다.
+- prod auth 카나리는 50%에서 멈춘다. 상태를 확인하고 운영자가 승인한 뒤 기존 Rollouts CLI로
+  승격한다. dev 카나리가 모두 완료된 뒤에 prod 서비스 Sync로 진행한다.
+- 카나리가 중단(abort)된 경우는 따로 알려 주지 않고 대기 제한까지 기다린다. Argo CD에서 확인한다.
 - 기존 Terraform plan 검토·적용 승인, data SG 변경, Argo CD 설치,
   필요한 prod 비밀 입력과 DB 부트스트랩·content 확인/복사는 운영자가 담당한다.
   `--execute`가 필요한 경우 자동화 옵션과 prod 승인값을 빼고 같은 실행 ID로
