@@ -7,9 +7,9 @@
 image:
   requireRegistry: true
   repository: ureka/chat
-  # chat main edb39ab: DB 연결 풀, SSE 조회 0.5초, 관심 없음·선호 국가 저장, agent 호출 어댑터. 새 전송 스위치는 기본 꺼짐. 마이그레이션 없음.
-  tag: sha-edb39abaaccf8aa8a115f738832b783d0e041c40
-  digest: sha256:a1644e62c2b3d9cf3d4b9b0f69ee9a1b9cdc2c364977ad26d6e2d9126aee17a2
+  # chat main ba2877a: 체류시간 Agent 판단·추천 접수 API(#86), 줄거리 찾기 응답 복원(#88). 마이그레이션 0007_agent_browser(PreSync Job). 이전 이미지로 되돌릴 때는 migration.enabled를 꺼야 한다.
+  tag: sha-ba2877a9c1055f7711836c09cf542ca4d5ab8dc2
+  digest: sha256:c471908698ed99c2a97307b0ddadf9e7ba0fd45415ba04cf4f661d9e35f14090
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
