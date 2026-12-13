@@ -1,0 +1,45 @@
+{{- /*
+카나리 자동 판단 질문지 (Argo Rollouts AnalysisTemplate, gitops#48).
+rollout.enabled와 rollout.analysis.enabled를 둘 다 켠 서비스에만 생긴다.
+새 버전 파드(rollouts_pod_template_hash = canary-hash)의 5xx 응답 비율을 Prometheus에 묻는다.
+- 5xx가 0번이면 Prometheus가 빈 값을 주므로 or vector(0)으로 0%로 친다 → 통과.
+- 새 파드가 2분 동안 받은 요청이 minRequests 미만이면 값을 비운다 → 통과도 실패도 아님(판단 불가) → 멈추고 사람이 판단.
+- Prometheus에 닿지 못하면 오류로 친다. 5번 연속이면(Rollouts 기본값) 판단 불가가 아니라 중단된다.
+- kubelet 헬스 체크(probes.livenessPath·readinessPath)는 요청 수에서 뺀다. 넣으면 늘 성공인 요청이 섞여 비율이 낮아진다.
+- {{args.canary-hash}}는 Helm이 아니라 Rollouts가 채우는 자리라 Helm 문법에서 글자 그대로 내보낸다.
+*/ -}}
+{{- if and .Values.rollout.enabled .Values.rollout.analysis.enabled }}
+{{- $a := .Values.rollout.analysis }}
+{{- if not $a.prometheusAddress }}
+{{- fail "rollout.analysis.enabled=true면 rollout.analysis.prometheusAddress가 필요하다" }}
+{{- end }}
+{{- $name := include "ureka-backend.name" . }}
+{{- $sel := printf "job=%q,rollouts_pod_template_hash=\"{{args.canary-hash}}\",uri!~\"%s|%s\"" $name .Values.probes.livenessPath .Values.probes.readinessPath }}
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ $name }}-error-rate
+  labels:
+    {{- include "ureka-backend.labels" . | nindent 4 }}
+spec:
+  args:
+    - name: canary-hash
+  metrics:
+    - name: error-rate
+      initialDelay: {{ $a.initialDelay }}
+      interval: {{ $a.interval }}
+      count: {{ $a.count }}
+      failureLimit: {{ $a.failureLimit }}
+      # 값이 있을 때만 통과·실패를 정한다. 빈 값(요청 부족)은 둘 다 아니라 판단 불가가 된다.
+      successCondition: len(result) > 0 && result[0] < {{ $a.maxErrorRate }}
+      failureCondition: len(result) > 0 && result[0] >= {{ $a.maxErrorRate }}
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress }}
+          query: |
+            (sum(rate(http_server_requests_seconds_count{ {{- $sel }},status=~"5.."}[2m])) or vector(0))
+            /
+            sum(rate(http_server_requests_seconds_count{ {{- $sel -}} }[2m]))
+            and on()
+            sum(increase(http_server_requests_seconds_count{ {{- $sel -}} }[2m])) >= {{ $a.minRequests }}
+{{- end }}

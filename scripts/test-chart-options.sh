@@ -163,4 +163,16 @@ dep_sa="$(printf '%s\n' "$on" | yq ea 'select(.kind=="Deployment") | .spec.templ
 [ -n "$sa_name" ] && [ "$sa_name" = "$dep_sa" ] && ok "serviceAccount 켬: ServiceAccount와 Deployment 계정 이름이 같음" || fail "serviceAccount 켬: 이름이 다르다(${sa_name} / ${dep_sa})"
 must_render_fail "serviceAccount 켰는데 roleArn 없음" -f tests/chart/api-with-migration.yaml --set serviceAccount.create=true
 must_render_fail "serviceAccount roleArn 형식 틀림" -f tests/chart/api-with-migration.yaml --set serviceAccount.create=true --set serviceAccount.roleArn=not-an-arn
+
+# 12) 카나리 자동 판단(gitops#48): analysis를 켜면 AnalysisTemplate이 생기고, 새 버전 파드 5xx 비율을 묻는다
+out="$(render environments/kind/ureka-auth.yaml -f tests/chart/rollout-canary.yaml -f tests/chart/rollout-analysis.yaml)"
+[ "$(kinds "$out")" = "Service,AnalysisTemplate,Rollout" ] && ok "analysis: Service+AnalysisTemplate+Rollout" || fail "analysis: 종류 $(kinds "$out")"
+expect "analysis: 이름 ureka-auth-error-rate, 2m 대기·1m×5·1번 봐주기, 1% 기준" "$out" 'select(.kind=="AnalysisTemplate") | ((.metadata.name=="ureka-auth-error-rate") and (.spec.metrics[0] | ((.initialDelay=="2m") and (.interval=="1m") and (.count==5) and (.failureLimit==1) and (.successCondition=="len(result) > 0 && result[0] < 0.01") and (.failureCondition=="len(result) > 0 && result[0] >= 0.01"))))'
+expect "analysis: 쿼리가 새 버전 hash 자리({{args.canary-hash}})를 글자 그대로 둠, 빈 5xx는 0, 요청 100번 미만은 판단 안 함" "$out" 'select(.kind=="AnalysisTemplate") | .spec.metrics[0].provider.prometheus.query | (test("rollouts_pod_template_hash=\"\{\{args.canary-hash\}\}\",uri!~\"/healthz[|]/readyz\"") and test("or vector[(]0[)]") and test(">= 100"))'
+expect "analysis: Rollout 단계가 질문지를 부름" "$out" 'select(.kind=="Rollout") | .spec.strategy.canary.steps[1].analysis.templates[0].templateName=="ureka-auth-error-rate"'
+out="$(render environments/kind/ureka-auth.yaml -f tests/chart/rollout-canary.yaml)"
+[ "$(kinds "$out")" = "Service,Rollout" ] && ok "analysis 끔: 질문지 없음" || fail "analysis 끔: 종류 $(kinds "$out")"
+out="$(render environments/kind/ureka-auth.yaml --set rollout.analysis.enabled=true --set rollout.analysis.prometheusAddress=http://p:9090)"
+[ "$(kinds "$out")" = "Service,Deployment" ] && ok "rollout 꺼짐: analysis만 켜도 질문지 없음" || fail "rollout 꺼짐: 종류 $(kinds "$out")"
+must_render_fail "analysis 켰는데 Prometheus 주소 없음" -f environments/kind/ureka-auth.yaml -f tests/chart/rollout-canary.yaml --set rollout.analysis.enabled=true
 exit "$status"

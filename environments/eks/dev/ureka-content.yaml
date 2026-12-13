@@ -21,6 +21,24 @@ resources:
     cpu: "1"
     memory: 768Mi
 
+# 카나리(#48). auth와 같은 방식: 새 파드 1개를 같이 띄우고 5xx 비율로 스스로 승격·중단한다(동작 설명은 ureka-auth.yaml).
+# 조회 말고 DB를 바꾸는 요청과 마이그레이션(Flyway)은 중단돼도 되돌아오지 않는다. 옛 버전이 새 DB에서도 동작해야 한다.
+replicaCount: 1
+rollout:
+  enabled: true
+  steps:
+    - setWeight: 50
+    - analysis:
+        templates:
+          - templateName: ureka-content-error-rate
+        args:
+          - name: canary-hash
+            valueFrom:
+              podTemplateHashValue: Latest
+  analysis:
+    enabled: true
+    prometheusAddress: http://obs-prometheus.monitoring.svc:9090
+
 # 부하 때 상태 확인이 1초를 넘겨 재시작·제외되지 않게 제한만 늘린다(주기·실패 횟수는 차트 기본값).
 probes:
   liveness:

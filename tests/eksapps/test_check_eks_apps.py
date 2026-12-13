@@ -231,12 +231,12 @@ class Mutations(unittest.TestCase):
         self.obj(svc, "Deployment", "ureka-chat")["spec"]["replicas"] = 0
         self.obj(svc, "Deployment", "ureka-chat-worker")["spec"]["replicas"] = 0
         self.assertEqual(m.check_shape("dev", svc), [])
-        self.obj(svc, "Deployment", "ureka-content")["spec"]["replicas"] = 0
+        self.obj(svc, "Rollout", "ureka-content")["spec"]["replicas"] = 0
         self.assertTrue(m.check_shape("dev", svc))
 
     def test_dev_two_replicas_fails(self):
         svc = copy.deepcopy(self.svc["dev"])
-        self.obj(svc, "Deployment", "ureka-content")["spec"]["replicas"] = 2
+        self.obj(svc, "Rollout", "ureka-content")["spec"]["replicas"] = 2
         self.assertTrue(m.check_shape("dev", svc))
 
     def test_auth_deployment_or_cpu_fails(self):
@@ -245,6 +245,11 @@ class Mutations(unittest.TestCase):
         self.assertTrue(m.check_shape("prod", svc))
         svc = copy.deepcopy(self.svc["dev"])
         self.obj(svc, "Rollout", "ureka-auth")["kind"] = "Deployment"
+        self.assertTrue(m.check_shape("dev", svc))
+
+    def test_hpa_pointing_at_old_deployment_fails(self):
+        svc = copy.deepcopy(self.svc["dev"])
+        self.obj(svc, "HorizontalPodAutoscaler", "ureka-content")["spec"]["scaleTargetRef"]["kind"] = "Deployment"
         self.assertTrue(m.check_shape("dev", svc))
 
     def test_surge_counts_rolling_update(self):

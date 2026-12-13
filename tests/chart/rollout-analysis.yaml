@@ -1,0 +1,14 @@
+# 차트 선택 칸 시험용(배포에 쓰지 않음): 카나리 자동 판단(AnalysisTemplate) 켜기. rollout-canary.yaml 위에 겹쳐 쓴다.
+rollout:
+  steps:
+    - setWeight: 50
+    - analysis:
+        templates:
+          - templateName: ureka-auth-error-rate
+        args:
+          - name: canary-hash
+            valueFrom:
+              podTemplateHashValue: Latest
+  analysis:
+    enabled: true
+    prometheusAddress: http://prometheus.example.invalid:9090

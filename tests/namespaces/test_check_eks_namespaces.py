@@ -83,7 +83,7 @@ class MutationTest(unittest.TestCase):
     def test_hpa_max_counts_toward_quota(self):
         # HPA 최대 개수를 세지 않으면 이 입력이 통과해 버린다.
         hpa = {"kind": "HorizontalPodAutoscaler", "metadata": {"name": "ureka-content"}, "spec": {
-            "scaleTargetRef": {"kind": "Deployment", "name": "ureka-content"}, "maxReplicas": 30}}
+            "scaleTargetRef": {"kind": "Rollout", "name": "ureka-content"}, "maxReplicas": 30}}
         self.mutate("dev-workloads.jsonl", lambda objs: objs + [hpa])
         self.assertFails("requests.cpu")
 
