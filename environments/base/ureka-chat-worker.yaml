@@ -85,6 +85,9 @@ env:
   # recommend의 PLOT_SEARCH_ENABLED를 켜는 환경은 먼저 이 값을 켠다(안 그러면 줄거리 찾기에서 본 작품이 확정 제외에 섞인다).
   - name: RECOMMEND_WATCHED_CONTENT_IDS_ENABLED
     value: "false"
+  # recommend의 조건 안내 응답 뒤 후속 요청에 안내 정보를 함께 보낸다. recommend의 안내 스위치보다 먼저 켠다. api와 worker는 같은 값.
+  - name: CHAT_RECOMMEND_NOTICE_CONTEXT_ENABLED
+    value: "false"
   # sqs 모드의 큐 주소. 계정 ID가 있어 Git에 쓰지 않고 root 앱이 envOverrides로 넣는다(argocd/eks/apps).
   - name: CHAT_SQS_QUEUE_URL
     value: ""
