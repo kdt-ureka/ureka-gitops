@@ -164,3 +164,36 @@ resource "aws_eks_node_group" "this" {
     aws_vpc_security_group_egress_rule.nodes,
   ]
 }
+
+# 부하 시험 때만 쓰는 스팟 노드(k6 Job 전용). 라벨·taint는 environments/eks/dev/load/k6-job.yaml과 같아야 한다.
+# null이면 만들지 않는다. 1은 노드 1대, 0은 그룹만 남기고 노드를 내린다(자원 삭제 없이 끌 수 있다).
+# 시험 부하가 버스트 크레딧에 흔들리지 않게 c 계열을 쓰고, 회수 가능성을 낮추려고 여러 종류를 둔다.
+resource "aws_eks_node_group" "loadtest" {
+  count           = var.loadtest_nodes == null ? 0 : 1
+  cluster_name    = aws_eks_cluster.this.name
+  node_group_name = "${local.name}-loadtest"
+  node_role_arn   = aws_iam_role.nodes.arn
+  subnet_ids      = [for az in var.availability_zones : data.aws_subnet.private[az].id]
+  instance_types  = ["c5.large", "c5a.large", "c6i.large"]
+  capacity_type   = "SPOT"
+  ami_type        = "AL2023_x86_64_STANDARD"
+  version         = var.kubernetes_version
+  release_version = var.ami_release_version
+  labels          = { "ureka.io/pool" = "loadtest" }
+  taint {
+    key    = "ureka.io/pool"
+    value  = "loadtest"
+    effect = "NO_SCHEDULE"
+  }
+  scaling_config {
+    min_size     = 0
+    max_size     = 1
+    desired_size = var.loadtest_nodes
+  }
+  update_config { max_unavailable = 1 }
+  launch_template {
+    id      = aws_launch_template.nodes.id
+    version = tostring(aws_launch_template.nodes.latest_version)
+  }
+  depends_on = [aws_eks_node_group.this]
+}
