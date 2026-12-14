@@ -41,6 +41,8 @@ appMetrics:
   # chat 수집: #70 지원 이미지(environments/eks/dev/ureka-chat.yaml)와 함께 켠다. 켜면 collector Secret의 chat 키가 필수 마운트다.
   # 켜기 전에 prepare_metrics_tokens.py check로 chat 키와 양쪽 값 일치를 확인한다(scripts/eks/README.md).
   chatEnabled: true
+  # recommend 수집(지표 주소가 있는 이미지부터). argocd/eks/apps의 networkPolicy.metrics.recommendEnabled와 함께 켠다.
+  recommendEnabled: true
   tokenSecret: ureka-metrics-tokens
 # 카나리 자동 판단(gitops#48): Argo Rollouts 컨트롤러 → Prometheus 9090 길을 연다(obs-rollouts-to-prometheus).
 rolloutsAnalysis:

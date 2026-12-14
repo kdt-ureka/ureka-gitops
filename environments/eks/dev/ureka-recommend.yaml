@@ -31,6 +31,13 @@ requiredSecretEnv:
 envOverrides:
   MOCK_MODE: "false"
   SEARCH_ENABLED: "true"
+  # 검색 함수 v3(content V28 이상 필요), 후속 조건 바꾸기, 제외 조건, 줄거리 찾기.
+  # PLOT_SEARCH_ENABLED만 켜면 recommend가 시작하지 않고, chat의 RECOMMEND_WATCHED_CONTENT_IDS_ENABLED가 먼저 켜져 있어야 한다.
+  # 되돌릴 때는 줄거리 찾기부터 끈다. v2로 돌리면 국가·언어 제외 조건은 검색에 반영되지 않는다(기존 대화에도 남는 한계).
+  SEARCH_FUNCTION: "v3"
+  FOLLOWUP_MARKS_ENABLED: "true"
+  EXCLUSION_FILTERS_ENABLED: "true"
+  PLOT_SEARCH_ENABLED: "true"
   CONTENT_BASE_URL: http://ureka-content
   MAPPING_FILE: /app/app/mappings/genre-map-v2.json
   PG_DSN: host=postgres port=5432 dbname=content_db user=$(DB_USERNAME) password=$(DB_PASSWORD)
