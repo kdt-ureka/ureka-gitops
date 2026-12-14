@@ -8,8 +8,8 @@
 image:
   requireRegistry: true
   repository: ureka/recommend
-  tag: sha-16dc2df29cf73594771768f1642f0a799205ef9b
-  digest: sha256:0dba4bf88a2bce05f5df39c1e94bca61e4f02f55b54c257b216008134029e0a2
+  tag: sha-aa71a6018af80d79d0174af2aba7614ef57bdb25
+  digest: sha256:0dda42ec7a44cf2b6a3de30754521064576c7737348a5e1c8407e8a6fe57606f
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
@@ -33,5 +33,5 @@ envOverrides:
   MOCK_MODE: "false"
   SEARCH_ENABLED: "true"
   CONTENT_BASE_URL: http://ureka-content
-  MAPPING_FILE: /app/app/mappings/genre-map-v1.json
+  MAPPING_FILE: /app/app/mappings/genre-map-v2.json
   PG_DSN: host=postgres port=5432 dbname=content_db_prod user=$(DB_USERNAME) password=$(DB_PASSWORD)
