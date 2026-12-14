@@ -17,3 +17,7 @@ resources:
   limits:
     cpu: 400m
     memory: 256Mi
+
+# 시험 모드: 판단을 켜되 content·Gemini를 부르지 않고 정해진 응답을 준다(MOCK_MODE는 base의 "true" 그대로). 화면 연동 확인용.
+envOverrides:
+  AGENT_ENABLED: "true"
