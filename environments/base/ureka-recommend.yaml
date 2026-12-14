@@ -30,6 +30,16 @@ env:
   # 검색 스위치. 꺼져 있으면 실제 모드의 추천·장르 추천은 503이고 readyz도 503이다(recommend README).
   - name: SEARCH_ENABLED
     value: "false"
+  # 검색 함수 버전, 후속 조건 바꾸기, 제외 조건, 줄거리 찾기. 앱 기본값과 같다. 켜는 환경의 values가 값을 넣는다.
+  # PLOT_SEARCH_ENABLED는 앞의 두 스위치가 함께 켜져 있어야 recommend가 시작한다.
+  - name: SEARCH_FUNCTION
+    value: "v2"
+  - name: FOLLOWUP_MARKS_ENABLED
+    value: "false"
+  - name: EXCLUSION_FILTERS_ENABLED
+    value: "false"
+  - name: PLOT_SEARCH_ENABLED
+    value: "false"
   # 화면 선택지 이름을 받을 content 주소. 실제 모드 필수. 같은 네임스페이스 Service(포트 80)로 부른다.
   - name: CONTENT_BASE_URL
     value: ""

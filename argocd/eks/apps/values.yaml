@@ -54,4 +54,4 @@ networkPolicy:
   metrics:
     chatEnabled: true
     # recommend 수집(ureka-recommend#116). 지표 주소가 있는 이미지가 반영되면 관측 recommendEnabled와 함께 켠다.
-    recommendEnabled: false
+    recommendEnabled: true

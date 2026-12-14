@@ -31,6 +31,12 @@ requiredSecretEnv:
 envOverrides:
   MOCK_MODE: "false"
   SEARCH_ENABLED: "true"
+  # 검색 함수 v3(content V28 이상 필요), 후속 조건 바꾸기, 제외 조건, 줄거리 찾기. 네 값은 함께 켜고 함께 뺀다
+  # (PLOT_SEARCH_ENABLED만 켜면 recommend가 시작하지 않는다).
+  SEARCH_FUNCTION: "v3"
+  FOLLOWUP_MARKS_ENABLED: "true"
+  EXCLUSION_FILTERS_ENABLED: "true"
+  PLOT_SEARCH_ENABLED: "true"
   CONTENT_BASE_URL: http://ureka-content
   MAPPING_FILE: /app/app/mappings/genre-map-v2.json
   PG_DSN: host=postgres port=5432 dbname=content_db user=$(DB_USERNAME) password=$(DB_PASSWORD)

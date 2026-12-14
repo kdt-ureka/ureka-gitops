@@ -25,9 +25,8 @@ _spec.loader.exec_module(TOKEN_TOOL)
 def load(path):
     return yaml.safe_load((ROOT / path).read_text())
 
-# 토큰 도구는 recommend 키까지 만들지만, 수집 스위치(recommendEnabled)가 꺼진 동안 Prometheus는 그 키를 마운트하지 않는다.
-# 모든 키를 늘 마운트하면 키 4개짜리 기존 클러스터에서 Prometheus가 뜨지 못한다.
-COLLECTED = [s for s in TOKEN_TOOL.SERVICES if s != 'recommend']
+# EKS 값은 네 서비스를 모두 수집한다. 켠 수집의 키는 필수 마운트라, 토큰 Secret 5개가 없으면 Prometheus가 뜨지 못한다.
+COLLECTED = list(TOKEN_TOOL.SERVICES)
 
 class EksObservability(unittest.TestCase):
     @classmethod
@@ -76,12 +75,12 @@ class EksObservability(unittest.TestCase):
         self.assertEqual({d['metadata']['namespace'] for d in outside}, {APP_NAMESPACE})
         self.assertEqual(sorted((d['kind'], d['metadata']['name']) for d in outside), [
             ('NetworkPolicy', 'obs-auth-metrics'), ('NetworkPolicy', 'obs-chat-metrics'), ('NetworkPolicy', 'obs-content-metrics'),
-            ('Role', 'ureka-observability-discovery'), ('RoleBinding', 'ureka-observability-discovery')])
+            ('NetworkPolicy', 'obs-recommend-metrics'), ('Role', 'ureka-observability-discovery'), ('RoleBinding', 'ureka-observability-discovery')])
         self.assertFalse(self.kind('Secret') + self.kind('Ingress'))  # 토큰 Secret은 Git·차트에 없다.
         for policy in (d for d in outside if d['kind'] == 'NetworkPolicy'):
             (rule,) = policy['spec']['ingress']
-            # auth·content는 관리 포트 9091, chat은 관리 포트가 없어 업무 포트 8080(/internal/v1/metrics)이다.
-            port = 8080 if policy['metadata']['name'] == 'obs-chat-metrics' else 9091
+            # auth·content는 관리 포트 9091. chat(8080)과 recommend(8000)는 관리 포트가 없어 업무 포트(/internal/v1/metrics)다.
+            port = {'obs-chat-metrics': 8080, 'obs-recommend-metrics': 8000}.get(policy['metadata']['name'], 9091)
             self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': port}])
             self.assertEqual(rule['from'], [{
                 'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': NAMESPACE}},
@@ -93,7 +92,7 @@ class EksObservability(unittest.TestCase):
     def test_app_metrics_scrape_dev_auth_content_and_chat_with_the_prepared_token_secret(self):
         cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
         jobs = {j['job_name']: j for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']}
-        self.assertEqual(set(jobs), {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor', 'ureka-auth', 'ureka-content', 'ureka-chat'})
+        self.assertEqual(set(jobs), {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor', 'ureka-auth', 'ureka-content', 'ureka-chat', 'ureka-recommend'})
         for name in ('auth', 'content'):
             job = jobs[f'ureka-{name}']
             self.assertEqual(job['kubernetes_sd_configs'][0]['namespaces'], {'names': [APP_NAMESPACE]})
@@ -124,10 +123,12 @@ class EksObservability(unittest.TestCase):
         self.assertEqual([i['key'] for i in tokens['secret']['items']], COLLECTED)
         self.assertEqual(TOKEN_TOOL.COLLECTOR[0], NAMESPACE)
 
-    def test_recommend_scrape_is_off_until_enabled(self):
-        names = {(d['kind'], d['metadata']['name']) for d in self.docs}
-        self.assertNotIn(('NetworkPolicy', 'obs-recommend-metrics'), names)
-        cfg = next(d for d in self.docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'obs-prometheus')
+    def test_recommend_scrape_can_be_turned_off(self):
+        out = subprocess.check_output(['helm', 'template', 'ureka-observability', CHART, '-n', NAMESPACE, '-f', VALUES,
+                                       '--set', 'appMetrics.recommendEnabled=false'], cwd=ROOT, text=True)
+        docs = [d for d in yaml.safe_load_all(out) if d]
+        self.assertNotIn(('NetworkPolicy', 'obs-recommend-metrics'), {(d['kind'], d['metadata']['name']) for d in docs})
+        cfg = next(d for d in docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'obs-prometheus')
         # 설정 파일의 주석에는 이슈 번호로 이름이 나오므로 글자 검색이 아니라 수집 대상 이름을 본다.
         jobs = [j['job_name'] for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']]
         self.assertNotIn('ureka-recommend', jobs)
@@ -145,7 +146,7 @@ class EksObservability(unittest.TestCase):
             policy = apps[f'ureka-eks-networkpolicy-{env}']
             self.assertEqual(param(policy, 'metrics.enabled'), [expected])
             self.assertEqual(param(policy, 'metrics.chatEnabled'), [expected])  # prod에는 지표 정책을 만들지 않는다
-            self.assertEqual(param(policy, 'metrics.recommendEnabled'), ['false'])  # recommend 수집은 아직 끔
+            self.assertEqual(param(policy, 'metrics.recommendEnabled'), [expected])
         for name, app in apps.items():  # auth·content 말고는 지표 스위치를 받지 않는다.
             if 'networkpolicy' not in name and not any(f'ureka-{s}-eks-' in name for s in HTTP_METRICS_SERVICES):
                 self.assertEqual(param(app, 'metrics.enabled'), [], name)
