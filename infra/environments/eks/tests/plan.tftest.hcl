@@ -283,6 +283,16 @@ run "loadtest_node_is_isolated_spot" {
     error_message = "Label and taint must match the k6 Job."
   }
 }
+run "loadtest_group_stays_with_no_node" {
+  command = plan
+  variables {
+    loadtest_nodes = 0
+  }
+  assert {
+    condition     = length(aws_eks_node_group.loadtest) == 1 && aws_eks_node_group.loadtest[0].scaling_config[0].desired_size == 0
+    error_message = "Zero keeps the group so that scaling down is an update, not a delete."
+  }
+}
 run "loadtest_node_count_is_bounded" {
   command = plan
   variables {

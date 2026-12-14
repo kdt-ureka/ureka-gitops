@@ -60,6 +60,8 @@ k6를 전용 네임스페이스 `loadtest`에서 Job으로 돌린다. 파일은 
 3. `kubectl --context ureka-eks get nodes -L ureka.io/pool`에 `loadtest` 노드가 Ready인지 본다.
 4. 시험이 끝나면 `loadtest_nodes = 0`으로 바꿔 같은 방법으로 plan(변경 1건)·apply 한다. **줄을 지우면 삭제 plan이 되어 도구가 거부한다.** 그룹은 EKS를 끌 때 함께 지워진다.
 
+내리는 순서: 결과 저장 → 실행 중인 k6 Job이 없는지 확인하고 삭제 → `loadtest_nodes = 0` 적용 → 노드가 사라졌는지 확인. 노드를 줄이면 실행 중인 시험은 보존되지 않는다. 이 노드의 로그는 CloudWatch로 수집하지 않으므로 k6 출력은 파일로 저장한다.
+
 EKS를 다시 켤 때 `loadtest_nodes` 줄이 남아 있으면 그 값대로 만들어진다. 시험이 없으면 0으로 둔다.
 
 시작 전에 확인할 것:
