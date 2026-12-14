@@ -17,8 +17,9 @@ spec:
   # 스스로 다시 돌지 않는다. 기준을 넘으면 k6가 실패로 끝나는데, 이때 같은 부하를 또 걸면 안 된다.
   # 스팟 노드가 회수돼도 다시 돌지 않는다. 그 실행은 버리고 손으로 다시 돌린다.
   backoffLimit: 0
-  # 장시간 시험(약 31분)도 끝나는 시간. 넘으면 강제로 끝내고 Pod와 로그가 지워진다.
-  activeDeadlineSeconds: 2700
+  # 장시간 시험(약 31분)에 스팟 노드를 기다리는 시간까지 더한 값(Pending인 동안도 센다).
+  # 넘으면 강제로 끝내고 Pod와 로그가 지워진다.
+  activeDeadlineSeconds: 3600
   template:
     metadata:
       labels:

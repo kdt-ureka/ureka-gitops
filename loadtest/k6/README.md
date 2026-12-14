@@ -58,6 +58,8 @@ k6를 전용 네임스페이스 `loadtest`에서 Job으로 돌린다. 파일은 
 - k6용 스팟 노드가 떠 있다. 라벨·taint가 `k6-job.yaml`의 `nodeSelector`·`tolerations`와 같아야 한다.
 - 시험 계정을 `loadtest/k6/accounts.json`에 적었다("EKS dev에서 준비하기").
 - 시험하는 동안 이미지 변경 PR을 병합하지 않는다(카나리가 시작되면 결과가 섞인다).
+- **prod를 쓰는 사람이 없는 시간이다.** dev와 prod는 같은 RDS 한 대를 쓴다(논리 DB만 다르다). dev에 건 부하로 prod도 느려지거나 DB 접속이 거부될 수 있다.
+- AWS 콘솔에서 RDS의 CPU와 연결 수(`DatabaseConnections`) 그래프를 열어 둔다. 시험 전 값을 적고, 시험하는 동안 같이 본다.
 
 1) 자리와 문을 만든다.
 
@@ -85,10 +87,20 @@ kubectl --context ureka-eks -n loadtest create configmap k6-run --from-literal=P
 kubectl --context ureka-eks apply -f environments/eks/dev/load/k6-job.yaml
 ```
 
-4) 로그를 본다. 끝나면 결과 표가 나온다.
+4) k6가 뜰 때까지 기다린 뒤 로그를 본다. 노드가 준비되기 전에 로그를 보면 오류가 난다. 끝나면 결과 표가 나온다. `smoke`는 금방 끝나서, 이미 끝난 뒤에 기다리는 명령을 치면 계속 기다린다. 그때는 Ctrl+C로 나와 로그를 바로 본다.
+
+```bash
+kubectl --context ureka-eks -n loadtest wait --for=condition=Ready pod -l app.kubernetes.io/name=k6 --timeout=15m
+```
 
 ```bash
 kubectl --context ureka-eks -n loadtest logs -f job/k6
+```
+
+**도중에 멈추려면 Job을 지운다.** 로그 화면에서 Ctrl+C를 누르면 로그만 꺼지고 부하는 계속 들어간다.
+
+```bash
+kubectl --context ureka-eks -n loadtest delete job/k6
 ```
 
 5) 결과를 저장한다(Job을 지우면 로그도 없어진다).
@@ -168,7 +180,8 @@ kubectl --context ureka-eks delete -f environments/eks/dev/load/k6-setup.yaml
 |---|---|
 | 시나리오의 에러율이 `ABORT_ERROR_RATE`(기본 20%)를 넘음. 시작 30초 뒤부터 판정 | k6가 스스로 멈춘다. 결과 표는 그대로 나온다 |
 | LLM 호출 수의 합이 `LLM_MAX_CALLS`를 넘음 | k6가 시작하지 않는다 |
-| Grafana에서 Pod 재시작이 생기거나, 다른 사람이 dev를 쓰고 있다고 알려 옴 | 사람이 Ctrl+C로 멈춘다 |
+| Grafana에서 Pod 재시작이 생기거나, 다른 사람이 dev를 쓰고 있다고 알려 옴 | 사람이 멈춘다. 맥에서 돌릴 때는 Ctrl+C, EKS 안에서 돌릴 때는 `kubectl --context ureka-eks -n loadtest delete job/k6` |
+| prod가 느려지거나 오류가 남, 또는 RDS 연결 수가 한도에 가까워짐(dev와 prod가 같은 RDS를 쓴다) | 사람이 바로 멈춘다. 방법은 위와 같다 |
 | 채팅 콘솔에 503 `CHAT_PAID_CALLS_PAUSED`(긴급 중단)가 보임 | 사람이 멈추고 담당자에게 알린다 |
 
 합격 기준(에러율 1%)과 중단 기준(20%)은 다르다. 합격 기준을 넘으면 "기준 넘음"으로 표시만 하고 끝까지 돈다. 중단 기준을 넘으면 바로 멈춘다. `smoke`와 LLM 시나리오에는 자동 중단을 걸지 않는다(횟수가 이미 정해져 있다).
