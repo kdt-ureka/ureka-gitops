@@ -28,3 +28,4 @@ replicaCount: 2
 # 큐 주소·IRSA 역할은 계정 ID가 있어 root 앱이 넣는다(argocd/eks/apps environments[].chatSqs). 큐는 infra/environments/eks/sqs.tf.
 envOverrides:
   CHAT_WORKER_MODE: sqs
+  RECOMMEND_WATCHED_CONTENT_IDS_ENABLED: "true"
