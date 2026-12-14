@@ -7,8 +7,8 @@
 image:
   requireRegistry: true
   repository: ureka/frontend
-  tag: sha-1287d4a68c16d504e276702e84b3e2e21f0c1b9d
-  digest: sha256:8f29c1914d366a16a9d8374f833e4334ce521addab50cf5b24e678af42491968
+  tag: sha-4886215a5ffbd298ba477b5ba2558a23aebb6116
+  digest: sha256:418dd25e808558b59c4273f822cea92b59d559ae573463a0ab6dcdcd7a811d48
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
