@@ -5,8 +5,8 @@
 image:
   requireRegistry: true
   repository: ureka/agent
-  tag: sha-bc08f7bf22bd9ac348f90e9acdb86b58718e2208
-  digest: sha256:dee31b4a875e0d5cf178b0ba9d0c30df6a2070a803bfcd86e4aecd3c0e127e2e
+  tag: sha-3814e424891bb0cd1298a54e6c7214b2cb4d6e7e
+  digest: sha256:2dcde6e4953c3d8a378b5d403a1677076e0657e461b9d05d75f298a5c94841ce
   pullPolicy: IfNotPresent
 
 # CPU 요청 15m·상한 400m: HPA 최대와 동시 갱신 때도 Quota(dev 요청 1600m·상한 15) 안에 들게 작게 둔다. 대부분 Gemini 응답 대기다.
@@ -18,6 +18,8 @@ resources:
     cpu: 400m
     memory: 256Mi
 
-# 시험 모드: 판단을 켜되 content·Gemini를 부르지 않고 정해진 응답을 준다(MOCK_MODE는 base의 "true" 그대로). 화면 연동 확인용.
+# 실제 모드: content를 조회해 판단하고, 표가 답을 하나로 정하지 못하는 경우에만 Gemini를 부른다(하루 상한은 앱 기본값).
+# 시험 모드로 되돌리려면 MOCK_MODE를 "true"로, 끄려면 AGENT_ENABLED를 "false"로 바꾼다.
 envOverrides:
   AGENT_ENABLED: "true"
+  MOCK_MODE: "false"
