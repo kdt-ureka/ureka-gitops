@@ -5,6 +5,8 @@
 # 그래서 limits.cpu는 13이다(12면 넘친다).
 # prod에 agent(요청 15m·128Mi, 상한 400m·256Mi, 동시 갱신 때 1개 더)를 올리면서 상한을 dev와 같은 값으로 올렸다:
 # 최대 요청 1540m·5920Mi(요청 Quota 1600m·6Gi 안), 상한 14.7코어·10752Mi, 파드 24. 요청 Quota는 그대로다.
+# chat worker를 3개에서 4개로 늘리면서(사용성 테스트의 동시 AI 요청 대비, worker는 Pod당 한 건 처리) 최대 값이 요청 1600m·6048Mi,
+# 상한 15코어·11072Mi, 파드 25가 된다. 요청 CPU·상한 CPU는 Quota와 같아 여유가 없고, 부족한 파드 Quota만 24에서 26으로 올렸다. 나머지는 그대로다.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -16,7 +18,7 @@ spec:
     requests.memory: 6Gi
     limits.cpu: "15"
     limits.memory: 11Gi
-    pods: "24"
+    pods: "26"
     # 외부 공개는 #64 ALB Ingress(target-type ip)로만 한다. LB·NodePort Service는 만들 수 없다.
     services.loadbalancers: "0"
     services.nodeports: "0"
