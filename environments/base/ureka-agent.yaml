@@ -20,6 +20,14 @@ env:
       secretKeyRef:
         name: ureka-agent-secrets
         key: INTERNAL_SERVICE_TOKEN
+  # 지표 수집 전용 토큰(업무용 INTERNAL_SERVICE_TOKEN과 별개). Secret ureka-agent-metrics는 scripts/eks/prepare_metrics_tokens.py가 만든다.
+  # 없으면 비어 있어 /internal/v1/metrics가 401이다(열리지 않는다). 그래서 optional로 두어 Pod 시작은 막지 않는다.
+  - name: AGENT_METRICS_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: ureka-agent-metrics
+        key: AGENT_METRICS_TOKEN
+        optional: true
   # Gemini 키는 chat과 같은 Secret을 참조한다(recommend와 같은 방식). 없으면 실제 모드 판단은 LLM_FAILED로 개입하지 않는다.
   - name: GEMINI_API_KEY
     valueFrom:

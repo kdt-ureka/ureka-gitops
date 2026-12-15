@@ -9,3 +9,4 @@ metrics:
   enabled: false
   chatEnabled: false
   recommendEnabled: false
+  agentEnabled: false

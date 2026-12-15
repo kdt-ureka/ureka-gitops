@@ -25,7 +25,7 @@ _spec.loader.exec_module(TOKEN_TOOL)
 def load(path):
     return yaml.safe_load((ROOT / path).read_text())
 
-# EKS 값은 네 서비스를 모두 수집한다. 켠 수집의 키는 필수 마운트라, 토큰 Secret 5개가 없으면 Prometheus가 뜨지 못한다.
+# EKS 값은 다섯 서비스를 모두 수집한다. 켠 수집의 키는 필수 마운트라, 토큰 Secret 6개가 없으면 Prometheus가 뜨지 못한다.
 COLLECTED = list(TOKEN_TOOL.SERVICES)
 
 class EksObservability(unittest.TestCase):
@@ -74,13 +74,13 @@ class EksObservability(unittest.TestCase):
         outside = [d for d in self.docs if d['metadata'].get('namespace', NAMESPACE) != NAMESPACE]
         self.assertEqual({d['metadata']['namespace'] for d in outside}, {APP_NAMESPACE})
         self.assertEqual(sorted((d['kind'], d['metadata']['name']) for d in outside), [
-            ('NetworkPolicy', 'obs-auth-metrics'), ('NetworkPolicy', 'obs-chat-metrics'), ('NetworkPolicy', 'obs-content-metrics'),
+            ('NetworkPolicy', 'obs-agent-metrics'), ('NetworkPolicy', 'obs-auth-metrics'), ('NetworkPolicy', 'obs-chat-metrics'), ('NetworkPolicy', 'obs-content-metrics'),
             ('NetworkPolicy', 'obs-recommend-metrics'), ('Role', 'ureka-observability-discovery'), ('RoleBinding', 'ureka-observability-discovery')])
         self.assertFalse(self.kind('Secret') + self.kind('Ingress'))  # 토큰 Secret은 Git·차트에 없다.
         for policy in (d for d in outside if d['kind'] == 'NetworkPolicy'):
             (rule,) = policy['spec']['ingress']
             # auth·content는 관리 포트 9091. chat(8080)과 recommend(8000)는 관리 포트가 없어 업무 포트(/internal/v1/metrics)다.
-            port = {'obs-chat-metrics': 8080, 'obs-recommend-metrics': 8000}.get(policy['metadata']['name'], 9091)
+            port = {'obs-chat-metrics': 8080, 'obs-recommend-metrics': 8000, 'obs-agent-metrics': 8080}.get(policy['metadata']['name'], 9091)
             self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': port}])
             self.assertEqual(rule['from'], [{
                 'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': NAMESPACE}},
@@ -92,7 +92,7 @@ class EksObservability(unittest.TestCase):
     def test_app_metrics_scrape_dev_auth_content_and_chat_with_the_prepared_token_secret(self):
         cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
         jobs = {j['job_name']: j for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']}
-        self.assertEqual(set(jobs), {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor', 'ureka-auth', 'ureka-content', 'ureka-chat', 'ureka-recommend'})
+        self.assertEqual(set(jobs), {'prometheus', 'kube-state-metrics', 'kubelet-cadvisor', 'ureka-auth', 'ureka-content', 'ureka-chat', 'ureka-recommend', 'ureka-agent'})
         for name in ('auth', 'content'):
             job = jobs[f'ureka-{name}']
             self.assertEqual(job['kubernetes_sd_configs'][0]['namespaces'], {'names': [APP_NAMESPACE]})
@@ -133,6 +133,25 @@ class EksObservability(unittest.TestCase):
         jobs = [j['job_name'] for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']]
         self.assertNotIn('ureka-recommend', jobs)
 
+    def test_agent_scrape_uses_its_own_bearer_token(self):
+        cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')
+        job = {j['job_name']: j for j in yaml.safe_load(cfg['data']['prometheus.yml'])['scrape_configs']}['ureka-agent']
+        self.assertEqual(job['metrics_path'], '/internal/v1/metrics')
+        self.assertEqual(job['authorization'], {'type': 'Bearer', 'credentials_file': '/etc/metrics-tokens/agent'})
+        env = {e['name']: e for e in load('environments/base/ureka-agent.yaml')['env']}
+        self.assertEqual(env['AGENT_METRICS_TOKEN']['valueFrom']['secretKeyRef'],
+                         {'name': 'ureka-agent-metrics', 'key': TOKEN_TOOL.APP_KEYS['agent'], 'optional': True})
+
+    def test_agent_metrics_policy_needs_the_agent_in_that_environment(self):
+        def names(*sets):
+            args = [a for s in sets for a in ('--set', s)]
+            out = subprocess.check_output(['helm', 'template', 'np', 'charts/ureka-networkpolicy', '-n', 'dev',
+                                           '--set', 'metrics.enabled=true', *args], cwd=ROOT, text=True)
+            return {d['metadata']['name'] for d in yaml.safe_load_all(out) if d}
+        self.assertIn('metrics-ureka-agent', names('metrics.agentEnabled=true', 'agent.enabled=true'))
+        self.assertNotIn('metrics-ureka-agent', names('metrics.agentEnabled=true', 'agent.enabled=false'))
+        self.assertNotIn('metrics-ureka-agent', names('metrics.agentEnabled=false', 'agent.enabled=true'))
+
     def test_apps_turn_metrics_on_for_dev_only(self):
         out = subprocess.check_output(['helm', 'template', 'apps', 'argocd/eks/apps', '--set',
                                        'ecrRegistry=000000000000.dkr.ecr.ap-northeast-2.amazonaws.com'], cwd=ROOT, text=True)
@@ -147,6 +166,7 @@ class EksObservability(unittest.TestCase):
             self.assertEqual(param(policy, 'metrics.enabled'), [expected])
             self.assertEqual(param(policy, 'metrics.chatEnabled'), [expected])  # prod에는 지표 정책을 만들지 않는다
             self.assertEqual(param(policy, 'metrics.recommendEnabled'), [expected])
+            self.assertEqual(param(policy, 'metrics.agentEnabled'), [expected])
         for name, app in apps.items():  # auth·content 말고는 지표 스위치를 받지 않는다.
             if 'networkpolicy' not in name and not any(f'ureka-{s}-eks-' in name for s in HTTP_METRICS_SERVICES):
                 self.assertEqual(param(app, 'metrics.enabled'), [], name)

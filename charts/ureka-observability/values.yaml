@@ -37,6 +37,8 @@ appMetrics:
   chatEnabled: false
   # recommend 지표(ureka-recommend#116). 지표 주소가 있는 이미지가 반영되고 collector Secret에 recommend 키가 있을 때만 켠다.
   recommendEnabled: false
+  # agent 지표. collector Secret에 agent 키가 있을 때만 켠다(없으면 Prometheus Pod가 뜨지 못한다).
+  agentEnabled: false
   tokenSecret: ureka-metrics-tokens
 # 카나리 자동 판단(gitops#48). 켜면 Argo Rollouts 컨트롤러 Pod가 Prometheus 9090에 들어올 수 있다. 기본은 끔.
 rolloutsAnalysis:
