@@ -38,6 +38,10 @@ envOverrides:
   FOLLOWUP_MARKS_ENABLED: "true"
   EXCLUSION_FILTERS_ENABLED: "true"
   PLOT_SEARCH_ENABLED: "true"
+  # 안내 응답 2개는 chat의 CHAT_RECOMMEND_NOTICE_CONTEXT_ENABLED와 짝이다. 되돌릴 때는 이 값부터 끈다.
+  CONDITION_NOTICE_ENABLED: "true"
+  CONDITION_LIMIT_NOTICE_ENABLED: "true"
+  REFERENCE_TITLE_SEARCH_ENABLED: "true"
   CONTENT_BASE_URL: http://ureka-content
   MAPPING_FILE: /app/app/mappings/genre-map-v2.json
   PG_DSN: host=postgres port=5432 dbname=content_db user=$(DB_USERNAME) password=$(DB_PASSWORD)

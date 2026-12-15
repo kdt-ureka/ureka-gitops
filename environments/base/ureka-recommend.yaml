@@ -40,6 +40,13 @@ env:
     value: "false"
   - name: PLOT_SEARCH_ENABLED
     value: "false"
+  # 못 맞추는 조건·조건 수 초과를 오류 대신 안내로 끝낸다(chat의 CHAT_RECOMMEND_NOTICE_CONTEXT_ENABLED를 켠 환경에서만). 기준 작품·제목 제외 검색.
+  - name: CONDITION_NOTICE_ENABLED
+    value: "false"
+  - name: CONDITION_LIMIT_NOTICE_ENABLED
+    value: "false"
+  - name: REFERENCE_TITLE_SEARCH_ENABLED
+    value: "false"
   # 화면 선택지 이름을 받을 content 주소. 실제 모드 필수. 같은 네임스페이스 Service(포트 80)로 부른다.
   - name: CONTENT_BASE_URL
     value: ""
