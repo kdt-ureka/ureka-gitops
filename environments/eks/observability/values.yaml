@@ -34,7 +34,7 @@ storageClassName: gp3
 # 앱 지표(auth·content·chat)는 dev만 수집한다. 차트가 appNamespace 하나만 받는다(prod에는 아무것도 만들지 않는다).
 # 켜면 dev에 Pod 조회 Role·RoleBinding과 지표 포트 NetworkPolicy(obs-auth-metrics·obs-content-metrics)가 생긴다.
 # 같은 허용을 charts/ureka-networkpolicy(metrics-ureka-auth·metrics-ureka-content)도 만든다. 둘 다 monitoring의 obs-prometheus만 연다.
-# 순서: 토큰 Secret 5개(scripts/eks/prepare_metrics_tokens.py) → 이 값과 argocd/eks/apps/values.yaml의 dev metrics → 관측 앱 수동 Sync.
+# 순서: 토큰 Secret 6개(scripts/eks/prepare_metrics_tokens.py) → 이 값과 argocd/eks/apps/values.yaml의 dev metrics → 관측 앱 수동 Sync.
 appNamespace: dev
 appMetrics:
   enabled: true
@@ -43,6 +43,8 @@ appMetrics:
   chatEnabled: true
   # recommend 수집(지표 주소가 있는 이미지부터). argocd/eks/apps의 networkPolicy.metrics.recommendEnabled와 함께 켠다.
   recommendEnabled: true
+  # agent 수집(dev에만 있다). argocd/eks/apps의 networkPolicy.metrics.agentEnabled와 함께 켠다. collector의 agent 키가 필수 마운트다.
+  agentEnabled: true
   tokenSecret: ureka-metrics-tokens
 # 카나리 자동 판단(gitops#48): Argo Rollouts 컨트롤러 → Prometheus 9090 길을 연다(obs-rollouts-to-prometheus).
 rolloutsAnalysis:

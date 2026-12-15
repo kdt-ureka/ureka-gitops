@@ -109,6 +109,9 @@ spec:
               {{- if $.Values.appMetrics.recommendEnabled }}
               - {key: recommend, path: recommend}
               {{- end }}
+              {{- if $.Values.appMetrics.agentEnabled }}
+              - {key: agent, path: agent}
+              {{- end }}
         {{- end }}
         {{- else }}
         - name: tmp

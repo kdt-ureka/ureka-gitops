@@ -55,6 +55,10 @@ spec:
 {{- /* recommend도 업무 포트 8000의 /internal/v1/metrics를 지표 전용 토큰으로 긁는다. */ -}}
 {{- $targets = append $targets (list "recommend" 8000) }}
 {{- end }}
+{{- if .Values.appMetrics.agentEnabled }}
+{{- /* agent도 업무 포트 8080의 /internal/v1/metrics를 지표 전용 토큰으로 긁는다. */ -}}
+{{- $targets = append $targets (list "agent" 8080) }}
+{{- end }}
 {{- range $t := $targets }}
 {{- $name := index $t 0 }}
 ---

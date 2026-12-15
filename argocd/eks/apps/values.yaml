@@ -55,3 +55,5 @@ networkPolicy:
     chatEnabled: true
     # recommend 수집(ureka-recommend#116). 지표 주소가 있는 이미지가 반영되면 관측 recommendEnabled와 함께 켠다.
     recommendEnabled: true
+    # agent 수집. 관측 appMetrics.agentEnabled와 함께 켠다(agent 앱이 있는 dev에만 정책이 생긴다).
+    agentEnabled: true

@@ -11,7 +11,7 @@ import textwrap
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/eks/prepare_metrics_tokens.py"
-NAMES = ["dev/ureka-auth-metrics", "dev/ureka-chat-metrics", "dev/ureka-content-metrics",
+NAMES = ["dev/ureka-agent-metrics", "dev/ureka-auth-metrics", "dev/ureka-chat-metrics", "dev/ureka-content-metrics",
          "dev/ureka-recommend-metrics", "monitoring/ureka-metrics-tokens"]
 
 # 상태를 폴더에 두는 가짜 kubectl. 받은 인자를 calls.log에 남겨 값이 인자로 새지 않는지 본다.
@@ -94,7 +94,7 @@ class PrepareMetricsTokensTests(unittest.TestCase):
     def changed_anything(self):
         return any(f" {verb} " in f" {line} " for line in self.calls().splitlines() for verb in ("create", "delete"))
 
-    def test_create_makes_five_matching_secrets_without_showing_values(self):
+    def test_create_makes_six_matching_secrets_without_showing_values(self):
         code, output = self.run_tool("create")
         self.assertEqual(code, 0, output)
         stored = self.stored()
@@ -105,11 +105,13 @@ class PrepareMetricsTokensTests(unittest.TestCase):
         self.assertEqual(list(stored["dev/ureka-chat-metrics"]), ["CHAT_METRICS_TOKEN"])  # 업무용 토큰 키가 아니다
         recommend = stored["dev/ureka-recommend-metrics"]["RECOMMEND_METRICS_TOKEN"]
         self.assertEqual(list(stored["dev/ureka-recommend-metrics"]), ["RECOMMEND_METRICS_TOKEN"])
+        agent = stored["dev/ureka-agent-metrics"]["AGENT_METRICS_TOKEN"]
+        self.assertEqual(list(stored["dev/ureka-agent-metrics"]), ["AGENT_METRICS_TOKEN"])
         self.assertEqual(stored["monitoring/ureka-metrics-tokens"],
-                         {"auth": auth, "content": content, "chat": chat, "recommend": recommend})
-        self.assertEqual(len({auth, content, chat, recommend}), 4)
+                         {"auth": auth, "content": content, "chat": chat, "recommend": recommend, "agent": agent})
+        self.assertEqual(len({auth, content, chat, recommend, agent}), 5)
         self.assertGreaterEqual(len(base64.b64decode(chat)), 32)
-        for encoded in (auth, content, chat, recommend):  # 화면에도 kubectl 인자에도 값이 없다
+        for encoded in (auth, content, chat, recommend, agent):  # 화면에도 kubectl 인자에도 값이 없다
             for text in (output, self.calls()):
                 self.assertNotIn(encoded, text)
                 self.assertNotIn(base64.b64decode(encoded).decode(), text)
@@ -167,7 +169,7 @@ class PrepareMetricsTokensTests(unittest.TestCase):
 
     def test_one_existing_secret_is_enough_to_stop(self):
         self.run_tool("create")
-        for gone in ("dev__ureka-auth-metrics", "dev__ureka-chat-metrics", "dev__ureka-recommend-metrics",
+        for gone in ("dev__ureka-agent-metrics", "dev__ureka-auth-metrics", "dev__ureka-chat-metrics", "dev__ureka-recommend-metrics",
                      "monitoring__ureka-metrics-tokens"):
             (self.home / f"{gone}.json").unlink()
         before = self.stored()
@@ -176,7 +178,7 @@ class PrepareMetricsTokensTests(unittest.TestCase):
         self.assertIn("dev/ureka-content-metrics", output)
         self.assertEqual(self.stored(), before)
 
-    def test_recreate_replaces_all_five(self):
+    def test_recreate_replaces_all_six(self):
         self.run_tool("create")
         before = self.stored()
         code, output = self.run_tool("create", "--recreate", typed="ureka-eks")
@@ -190,10 +192,10 @@ class PrepareMetricsTokensTests(unittest.TestCase):
         code, output = self.run_tool("create", FAKE_FAIL_ON="ureka-metrics-tokens")
         self.assertNotEqual(code, 0)
         self.assertIn("만든 것: dev/ureka-auth-metrics, dev/ureka-content-metrics, dev/ureka-chat-metrics, "
-                      "dev/ureka-recommend-metrics", output)
+                      "dev/ureka-recommend-metrics, dev/ureka-agent-metrics", output)
         self.assertIn("못 만든 것: monitoring/ureka-metrics-tokens", output)
         self.assertIn("--recreate", output)
-        self.assertEqual(sorted(self.stored()), sorted(NAMES[:4]))
+        self.assertEqual(sorted(self.stored()), sorted(n for n in NAMES if not n.startswith("monitoring/")))
 
     def test_check_reads_only_and_reports_mismatch(self):
         code, output = self.run_tool("check")
@@ -211,7 +213,7 @@ class PrepareMetricsTokensTests(unittest.TestCase):
         self.assertIn("준비 안 됨", output)
         self.assertFalse(self.changed_anything())
 
-    def test_delete_removes_all_five_and_is_repeatable(self):
+    def test_delete_removes_all_six_and_is_repeatable(self):
         self.run_tool("create")
         for _ in range(2):
             code, output = self.run_tool("delete", typed="ureka-eks")

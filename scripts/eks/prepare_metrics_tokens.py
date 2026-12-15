@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""EKS 앱 지표 수집 토큰 Secret 5개를 클러스터 안에 만든다 (gitops#37, 방법 B). AWS는 읽기만 한다(대상 주소 확인).
+"""EKS 앱 지표 수집 토큰 Secret 6개를 클러스터 안에 만든다 (gitops#37, 방법 B). AWS는 읽기만 한다(대상 주소 확인).
 
   dev/ureka-auth-metrics            키 METRICS_SCRAPE_TOKEN   auth Pod가 읽는다
   dev/ureka-content-metrics         키 METRICS_SCRAPE_TOKEN   content Pod가 읽는다
   dev/ureka-chat-metrics            키 CHAT_METRICS_TOKEN     chat api Pod가 읽는다 (업무용 INTERNAL_SERVICE_TOKEN과 별개 값)
   dev/ureka-recommend-metrics       키 RECOMMEND_METRICS_TOKEN  recommend Pod가 읽는다 (업무용 토큰과 별개 값)
-  monitoring/ureka-metrics-tokens   키 auth, content, chat, recommend   Prometheus가 읽는다 (위 네 값과 같다)
+  dev/ureka-agent-metrics           키 AGENT_METRICS_TOKEN      agent Pod가 읽는다 (업무용 토큰과 별개 값)
+  monitoring/ureka-metrics-tokens   키 auth, content, chat, recommend, agent   Prometheus가 읽는다 (위 다섯 값과 같다)
 
   check              읽기만 한다. Secret이 있는지, 양쪽 값이 같은지 보여 준다.
-  create             다섯 다 없을 때만 만든다. 하나라도 있으면 아무것도 바꾸지 않고 멈춘다.
-  create --recreate  다섯을 지우고 새 값으로 다시 만든다. 앱 Pod를 다시 띄워야 새 값을 읽는다.
-  delete             다섯을 지운다 (되돌리기).
+  create             여섯 다 없을 때만 만든다. 하나라도 있으면 아무것도 바꾸지 않고 멈춘다.
+  create --recreate  여섯을 지우고 새 값으로 다시 만든다. 앱 Pod를 다시 띄워야 새 값을 읽는다.
+  delete             여섯을 지운다 (되돌리기).
   지우는 두 경우(create --recreate, delete)는 지울 이름을 보여 주고, 터미널에서 클러스터 이름 ureka-eks를
   정확히 입력해야 진행한다. 빈 입력·다른 글자·터미널이 아니면 멈춘다.
 
@@ -28,11 +29,11 @@ import sys
 
 CONTEXT = "ureka-eks"
 REGION = "ap-northeast-2"
-SERVICES = ("auth", "content", "chat", "recommend")
+SERVICES = ("auth", "content", "chat", "recommend", "agent")
 APP_NS = "dev"
-# 앱이 읽는 Secret 키. chat·recommend는 자기 지표 전용 이름이고 업무용 토큰과 섞지 않는다.
+# 앱이 읽는 Secret 키. chat·recommend·agent는 자기 지표 전용 이름이고 업무용 토큰과 섞지 않는다.
 APP_KEYS = {"auth": "METRICS_SCRAPE_TOKEN", "content": "METRICS_SCRAPE_TOKEN", "chat": "CHAT_METRICS_TOKEN",
-            "recommend": "RECOMMEND_METRICS_TOKEN"}
+            "recommend": "RECOMMEND_METRICS_TOKEN", "agent": "AGENT_METRICS_TOKEN"}
 COLLECTOR = ("monitoring", "ureka-metrics-tokens")
 TARGETS = [(APP_NS, f"ureka-{s}-metrics") for s in SERVICES] + [COLLECTOR]
 
@@ -155,12 +156,12 @@ def create(recreate):
             print(f"  [실패] {namespace}/{name}: {error}")
             print("  만든 것: " + (", ".join(f"{ns}/{n}" for ns, n, _ in plan[:done]) or "없음"))
             print("  못 만든 것: " + ", ".join(f"{ns}/{n}" for ns, n, _ in plan[done:]))
-            stop("값이 메모리에만 있어 이어서 만들 수 없습니다. 원인을 고친 뒤 `create --recreate`로 다섯을 다시 만드세요.")
+            stop("값이 메모리에만 있어 이어서 만들 수 없습니다. 원인을 고친 뒤 `create --recreate`로 여섯을 다시 만드세요.")
         print(f"  [만듦] {namespace}/{name}")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="EKS 앱 지표 수집 토큰 Secret 5개 (값은 출력하지 않음)")
+    parser = argparse.ArgumentParser(description="EKS 앱 지표 수집 토큰 Secret 6개 (값은 출력하지 않음)")
     parser.add_argument("action", choices=("check", "create", "delete"))
     parser.add_argument("--recreate", action="store_true", help="create에서만: 있는 Secret을 지우고 새 값으로 만든다")
     args = parser.parse_args()

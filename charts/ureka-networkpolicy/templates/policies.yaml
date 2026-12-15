@@ -71,6 +71,7 @@ spec:
 {{- $targets := list (list "ureka-auth" 9091) (list "ureka-content" 9091) }}
 {{- if .Values.metrics.chatEnabled }}{{ $targets = append $targets (list "ureka-chat" 8080) }}{{ end }}
 {{- if .Values.metrics.recommendEnabled }}{{ $targets = append $targets (list "ureka-recommend" 8000) }}{{ end }}
+{{- if and .Values.metrics.agentEnabled (.Values.agent).enabled }}{{ $targets = append $targets (list "ureka-agent" 8080) }}{{ end }}
 {{- range $targets }}
 ---
 apiVersion: networking.k8s.io/v1

@@ -35,13 +35,16 @@ scrape_configs:
 {{- if .Values.appMetrics.recommendEnabled }}
 {{- $services = append $services "recommend" }}
 {{- end }}
+{{- if .Values.appMetrics.agentEnabled }}
+{{- $services = append $services "agent" }}
+{{- end }}
 {{- range $name := $services }}
-{{- /* chat·recommend는 관리 포트가 없어 업무 포트의 /internal/v1/metrics를 지표 전용 토큰(Bearer)으로 긁는다. */}}
-{{- $bearer := has $name (list "chat" "recommend") }}
+{{- /* chat·recommend·agent는 관리 포트가 없어 업무 포트의 /internal/v1/metrics를 지표 전용 토큰(Bearer)으로 긁는다. */}}
+{{- $bearer := has $name (list "chat" "recommend" "agent") }}
   - job_name: ureka-{{ $name }}
     metrics_path: {{ if $bearer }}/internal/v1/metrics{{ else }}/actuator/prometheus{{ end }}
 {{- if $bearer }}
-    # 지표 전용 토큰을 Authorization: Bearer로 보낸다(업무용 X-Internal-Token과 분리, ureka-chat#70·ureka-recommend#116).
+    # 지표 전용 토큰을 Authorization: Bearer로 보낸다(업무용 X-Internal-Token과 분리, ureka-chat#70·ureka-recommend#116, agent는 AGENT_METRICS_TOKEN).
     authorization:
       type: Bearer
       credentials_file: /etc/metrics-tokens/{{ $name }}
