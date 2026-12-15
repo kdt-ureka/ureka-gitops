@@ -374,10 +374,11 @@ class AutomatedUpTests(TestCase):
         self.assertTrue(self.live.services('services', REVISION))
         names = [call.args[1] for call in self.live.sync_app.call_args_list]
         self.assertIn('ureka-agent-eks-dev', names)
-        self.assertNotIn('ureka-agent-eks-prod', names)
-        self.assertNotIn('ureka-agent-eks-prod', up.PROD_APPS['services'])
-        self.assertNotIn('ureka-agent-eks-prod', up.GIT_APPS)
-        self.assertNotIn('ureka-agent-eks-prod', lc.SHUTDOWN_APPS)
+        # agent는 dev와 prod에 있다(argocd/eks/apps/values.yaml의 envs와 lifecycle.SERVICE_ENVS가 같아야 한다)
+        self.assertIn('ureka-agent-eks-prod', names)
+        self.assertIn('ureka-agent-eks-prod', up.PROD_APPS['services'])
+        self.assertIn('ureka-agent-eks-prod', up.GIT_APPS)
+        self.assertIn('ureka-agent-eks-prod', lc.SHUTDOWN_APPS)
         self.assertIn('ureka-agent-eks-dev', lc.SHUTDOWN_APPS)
 
     def test_services_do_not_finish_while_dev_agent_is_pending(self):

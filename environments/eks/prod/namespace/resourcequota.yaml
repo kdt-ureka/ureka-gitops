@@ -3,6 +3,8 @@
 # (Deployment surge 25% 올림 = 각 1개, auth 카나리 1개, chat 마이그레이션 Job): 요청 1510m·4544Mi, 상한 11.5코어·8064Mi, 파드 16.
 # #43 prod values + 데이터 계층(Redis·Mailpit, Recreate라 surge 없음) 기준: 요청 1520m·4640Mi, 상한 12.2코어·8320Mi, 파드 18.
 # 그래서 limits.cpu는 13이다(12면 넘친다).
+# prod에 agent(요청 15m·128Mi, 상한 400m·256Mi, 동시 갱신 때 1개 더)를 올리면서 상한을 dev와 같은 값으로 올렸다:
+# 최대 요청 1540m·5920Mi(요청 Quota 1600m·6Gi 안), 상한 14.7코어·10752Mi, 파드 24. 요청 Quota는 그대로다.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -12,9 +14,9 @@ spec:
   hard:
     requests.cpu: 1600m
     requests.memory: 6Gi
-    limits.cpu: "14"
-    limits.memory: 10Gi
-    pods: "22"
+    limits.cpu: "15"
+    limits.memory: 11Gi
+    pods: "24"
     # 외부 공개는 #64 ALB Ingress(target-type ip)로만 한다. LB·NodePort Service는 만들 수 없다.
     services.loadbalancers: "0"
     services.nodeports: "0"

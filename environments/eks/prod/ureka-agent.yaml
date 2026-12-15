@@ -1,0 +1,28 @@
+# EKS prod ureka-agent values. environments/base/ureka-agent.yaml 위에 겹친다(Argo CD valueFiles: base → eks/dev, argocd/eks/apps).
+# prod는 공개 환경이라 업무 앱은 수동 Sync다. dev에서 확인한 같은 이미지·설정으로 올린다(흐름: EKS dev → EKS prod, 각각 gitops PR).
+# 레지스트리 주소(계정 ID 포함)는 Git에 쓰지 않고 root 앱이 image.registry로 넣는다(scripts/eks/register_root_app.py).
+
+image:
+  requireRegistry: true
+  repository: ureka/agent
+  tag: sha-a8397bf557502f3fe5eeeaf0b5a47a20dcf24116
+  digest: sha256:7ea7b36ca2f4997ef94b58975d3d5a84aa22c586312b09e6344fb5c452036199
+  pullPolicy: IfNotPresent
+
+# CPU 요청 15m·상한 400m: HPA 최대와 동시 갱신 때도 Quota(dev 요청 1600m·상한 15) 안에 들게 작게 둔다. 대부분 Gemini 응답 대기다.
+resources:
+  requests:
+    cpu: 15m
+    memory: 128Mi
+  limits:
+    cpu: 400m
+    memory: 256Mi
+
+# 실제 모드: content를 조회해 판단하고, 표가 답을 하나로 정하지 못하는 경우에만 Gemini를 부른다(하루 상한은 앱 기본값).
+# 시험 모드로 되돌리려면 MOCK_MODE를 "true"로, 끄려면 AGENT_ENABLED를 "false"로 바꾼다.
+envOverrides:
+  AGENT_ENABLED: "true"
+  MOCK_MODE: "false"
+  # 다른 관심사 버튼. chat(56082e8 이후)·recommend(4ca9bcb 이후)·CHAT_AGENT_PERSON_ENABLED가 dev에 있는 것을 확인한 뒤에 켠다.
+  # 문제가 생기면 이 값만 "false"로 되돌린다(chat이 Agent 추천을 버리는 것은 이 값이 켜진 상태에서 chat이 낡았을 때다).
+  ALTERNATIVES_ENABLED: "true"
