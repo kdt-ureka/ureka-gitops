@@ -5,8 +5,8 @@
 image:
   requireRegistry: true
   repository: ureka/agent
-  tag: sha-49d4f334677d9538606b906c30bb5bc073f739e0
-  digest: sha256:ecd070bb70d278604e55ad48f7497c8b80d800ab64f68cf9532a614f5801bd72
+  tag: sha-a8397bf557502f3fe5eeeaf0b5a47a20dcf24116
+  digest: sha256:7ea7b36ca2f4997ef94b58975d3d5a84aa22c586312b09e6344fb5c452036199
   pullPolicy: IfNotPresent
 
 # CPU 요청 15m·상한 400m: HPA 최대와 동시 갱신 때도 Quota(dev 요청 1600m·상한 15) 안에 들게 작게 둔다. 대부분 Gemini 응답 대기다.
@@ -23,3 +23,6 @@ resources:
 envOverrides:
   AGENT_ENABLED: "true"
   MOCK_MODE: "false"
+  # 다른 관심사 버튼. chat(56082e8 이후)·recommend(4ca9bcb 이후)·CHAT_AGENT_PERSON_ENABLED가 dev에 있는 것을 확인한 뒤에 켠다.
+  # 문제가 생기면 이 값만 "false"로 되돌린다(chat이 Agent 추천을 버리는 것은 이 값이 켜진 상태에서 chat이 낡았을 때다).
+  ALTERNATIVES_ENABLED: "true"
