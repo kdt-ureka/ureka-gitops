@@ -23,6 +23,8 @@ DIRECTORY = ROOT / 'environments/eks/prod/content-copy'
 JOB_FILE = DIRECTORY / 'job.yaml'
 PAYLOADS = ('run-copy.sh', 'policy.sql', 'metadata.sql', 'empty.sql', 'report-hash.sql', 'validate.sql', 'numbers.sql', 'verify-hash.sql')
 MAX_WAIT = 1260
+# V31: first copy into an empty prod is unsupported (see execute()); only verify against existing prod data.
+APPLY_SUPPORTED = False
 
 
 def labels(run):
@@ -115,6 +117,10 @@ class Copy(ProdDbBootstrap):
         return 0
 
     def execute(self):
+        if self.args.action == 'apply' and not APPLY_SUPPORTED:
+            # V31 policy: preference_base_rates is derived from the copied works, so a first copy into an empty prod
+            # needs a pre-copy derived-value check plus recount/verify design that does not exist yet.
+            raise SafeError('V31에서는 빈 prod 첫 복사(apply)를 지원하지 않습니다. 기존 prod 대조는 verify를 쓰십시오.')
         if self.args.action in ('apply', 'verify') and self.args.confirm_env != NS:
             raise SafeError('실제 복사는 --confirm-env prod가 필요합니다.')
         if not 1 <= self.args.max_wait <= MAX_WAIT:
