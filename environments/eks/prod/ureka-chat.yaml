@@ -31,3 +31,9 @@ envOverrides:
   CHAT_COUNTRY_PREFERENCES_ENABLED: "true"
   CHAT_PREFERENCE_EVENTS_ENABLED: "true"
   DATABASE_URL: postgresql+psycopg://chat_db_prod_app:$(DB_PASSWORD)@postgres:5432/chat_db_prod
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 300
