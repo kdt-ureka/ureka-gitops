@@ -7,9 +7,9 @@
 image:
   requireRegistry: true
   repository: ureka/content
-  # content main 4942f86: 직접 검색한 것만 인기 검색어로 센다. 마이그레이션 없음.
-  tag: sha-dfd2f0878ebadbc1353202c79b9d455a22cfb008
-  digest: sha256:6ee50537ab640ab87c4a21d4a5f0cbd96b35f5ee5446db0292a0648a9512a363
+  # content main 6fa8ed6: 검색 함수 v3이 인물 ID·역할로 작품을 찾는다(#85). 마이그레이션 V31(검색 함수 교체. 이미지를 되돌려도 DB 함수는 남는다).
+  tag: sha-6fa8ed6fc34d85a5d375f8abe70ec3732415f0e9
+  digest: sha256:106846f14d6ff064a36c7e1bb1bd6dd8223d8eb873bbc7293456ad6b8829e0b8
   pullPolicy: IfNotPresent
 
 # JVM: limit 768Mi + base의 -Xmx256m(EC2 dev와 같은 값). EKS에서 kubectl top으로 다시 잰다.
