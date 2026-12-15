@@ -141,6 +141,10 @@ for envdir in environments/eks/*/; do
     echo "::error file=${envdir}::SQS 모드는 dev에서만 쓴다(${env}의 CHAT_WORKER_MODE가 sqs)"; status=1
   fi
   want=""; [ "$api_mode" = sqs ] && want="envOverrides.CHAT_SQS_QUEUE_URL,serviceAccount.create,serviceAccount.roleArn"
+  # dev는 DB·SQS 비교를 위해 잠깐 db로 바꿀 때 root 앱의 큐 설정을 남긴다(db 모드에서는 큐를 열지 않는다. 계정을 지웠다 만들지 않는다).
+  if [ "$env" = dev ] && [ "$api_mode" = db ] && [ "$(chat_params dev chat)" != "" ]; then
+    want="envOverrides.CHAT_SQS_QUEUE_URL,serviceAccount.create,serviceAccount.roleArn"
+  fi
   for release in chat chat-worker; do
     got="$(chat_params "$env" "$release")"
     [ "$got" = "$want" ] || { echo "::error file=${envdir}::${release}: 모드 ${api_mode}인데 root 앱 sqs 파라미터가 맞지 않다(기대 '${want}', 실제 '${got}'; argocd/eks/apps/values.yaml chatSqs 확인)"; status=1; }
