@@ -83,18 +83,6 @@ env:
   # recommend의 조건 안내 응답 뒤 후속 요청에 안내 정보를 함께 보낸다. recommend의 안내 스위치보다 먼저 켠다. api와 worker는 같은 값.
   - name: CHAT_RECOMMEND_NOTICE_CONTEXT_ENABLED
     value: "false"
-  # Agent 인물 추천에 인물 ID를 함께 보낸다. recommend가 person을 받는 버전이어야 한다. api와 worker는 같은 값.
-  - name: CHAT_AGENT_PERSON_ENABLED
-    value: "false"
-  # 클릭 취향 요약을 recommend에 보낸다. recommend가 clickPreference를 받는 버전이어야 한다. api와 worker는 같은 값.
-  - name: CHAT_CLICK_PREFERENCE_ENABLED
-    value: "false"
-  # 저장한 선호 국가를 recommend에 보낸다. api와 worker는 같은 값.
-  - name: CHAT_COUNTRY_PREFERENCES_ENABLED
-    value: "false"
-  # '보러 가기' 같은 취향 이벤트를 content에 알린다. api와 worker는 같은 값.
-  - name: CHAT_PREFERENCE_EVENTS_ENABLED
-    value: "false"
   # sqs 모드의 큐 주소. 계정 ID가 있어 Git에 쓰지 않고 root 앱이 envOverrides로 넣는다(argocd/eks/apps).
   - name: CHAT_SQS_QUEUE_URL
     value: ""
