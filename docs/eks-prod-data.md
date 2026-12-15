@@ -52,6 +52,8 @@ FK 순서/지연 제약 및 원래 임베딩 활성 상태를 보존하기 위�
 
 V31 기준 정책: `catalog.member_content_ratings`, `catalog.member_preference_events`는 회원 활동이라 복사하지 않는 `ignored`, `rag.preference_base_rates`는 `seed`다. seed 대조에서는 `rag.preference_base_rates`의 `counted_at`(다시 센 시각)만 뺀다. `catalog.preference_options`의 활성 상태(`is_active`·`is_available`)는 dev와 같아야 하며 dev에서 켠 선택지는 prod에서도 같이 켠다.
 
+**행 해시에서 제외하는 시각 열**: `verify`의 표별 행 해시는 DB마다 다른 시각이 찍힌 열의 **값**만 뺀다. 12/02에 dev와 prod에서 각각 따로 실행된 일괄 갱신으로 추정하지만 작업의 정체와 원인은 확인하지 못했다(Flyway migration 시각과 맞지 않고 `ingestion_runs`는 두 DB가 같다). 두 DB의 건수·서로 다른 값 수·최솟값은 같고 최댓값 한 묶음만 다르다(dev 15:34, prod 16:53 UTC). 제외하는 열은 `catalog.contents`의 `updated_at`·`search_excluded_at`, `catalog.content_ott_availability`의 `url_checked_at`·`first_seen_at`·`last_seen_at`·`last_changed_at`뿐이다. 이 열들은 **NULL 여부는 계속 대조하지만 시각 값 자체는 대조하지 않는다.** 따라서 이 게이트는 이 열들의 시각 이력이 같다는 것을 보장하지 않는다(시각 값이 잘못 바뀌어도 내용이 같으면 통과). 새로 원인 불명 차이가 나타나도 이 제외 목록을 자동으로 늘리지 않는다. 이 한계를 수용한 경우에만 쓴다.
+
 **지원 범위(V31)**: 이미 데이터가 있는 prod를 dev와 대조하는 `verify`만 확인했다. 빈 prod에 처음 복사하는 `apply`는 V31에서 지원하지 않는다. `preference_base_rates`는 작품 수로 계산되는 파생 데이터라 빈 prod에서는 복사 전 대조(phase 2)에서 실패한다. 처음 복사가 다시 필요하면 파생값 사전 대조와 복사 뒤 재계산·검증을 먼저 설계한다.
 
 **잠금 주의**: 소스 SHARE 잠금과 apply 대상 ACCESS EXCLUSIVE 잠금은 `ignored` 표를 포함한 정책 전체에 걸린다. 따라서 `verify`도 그동안 dev의 회원 별점·취향 이벤트 쓰기를 잠금 대기시킬 수 있다. dev에 사용자 활동이 있을 때는 실행 시점을 판단한다.
