@@ -794,7 +794,9 @@ class TargetAndPhaseSafety(unittest.TestCase):
                                ('infra', 'aws_iam_role_policy.chat_sqs["worker"]'),
                                ('destroy', 'aws_sqs_queue.chat'),
                                ('destroy', 'aws_sqs_queue.chat_dlq'),
-                               ('destroy', 'aws_iam_role.chat_sqs["worker"]')]:
+                               ('destroy', 'aws_iam_role.chat_sqs["worker"]'),
+                               ('infra', 'aws_eks_node_group.loadtest[0]'),
+                               ('destroy', 'aws_eks_node_group.loadtest[0]')]:
             with self.subTest(phase=phase):
                 lc.check_plan_scope(self.plan(phase, address, ['delete'] if phase == 'destroy' else None), phase, 'ureka-eks')
 

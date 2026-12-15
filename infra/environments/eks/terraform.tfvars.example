@@ -5,6 +5,8 @@ admin_public_access_cidrs = ["192.0.2.1/32"] # documentation address; replace lo
 # Verify region availability and compatibility before plan.
 kubernetes_version = "1.37"
 desired_nodes = 2
+# 부하 시험 때만 스팟 노드 1대. 시험이 끝나면 0으로 바꿔 내린다(줄을 지우면 삭제 plan이라 도구가 거부한다).
+# loadtest_nodes = 1
 ami_release_version = "REPLACE_WITH_1.37_PATCH_DATE"
 addon_versions = {
   vpc-cni = "REPLACE_WITH_COMPATIBLE_EKS_BUILD"

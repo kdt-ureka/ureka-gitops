@@ -261,3 +261,42 @@ run "metrics_server_installs_with_pinned_version" {
     error_message = "metrics-server must use the pinned version."
   }
 }
+
+run "no_loadtest_node_by_default" {
+  command = plan
+  assert {
+    condition     = length(aws_eks_node_group.loadtest) == 0
+    error_message = "The load test node group must be opt-in."
+  }
+}
+run "loadtest_node_is_isolated_spot" {
+  command = plan
+  variables {
+    loadtest_nodes = 1
+  }
+  assert {
+    condition     = aws_eks_node_group.loadtest[0].capacity_type == "SPOT" && aws_eks_node_group.loadtest[0].scaling_config[0].desired_size == 1 && aws_eks_node_group.loadtest[0].scaling_config[0].max_size == 1
+    error_message = "Use at most one spot node for load generation."
+  }
+  assert {
+    condition     = aws_eks_node_group.loadtest[0].labels["ureka.io/pool"] == "loadtest" && one(aws_eks_node_group.loadtest[0].taint).effect == "NO_SCHEDULE" && one(aws_eks_node_group.loadtest[0].taint).value == "loadtest"
+    error_message = "Label and taint must match the k6 Job."
+  }
+}
+run "loadtest_group_stays_with_no_node" {
+  command = plan
+  variables {
+    loadtest_nodes = 0
+  }
+  assert {
+    condition     = length(aws_eks_node_group.loadtest) == 1 && aws_eks_node_group.loadtest[0].scaling_config[0].desired_size == 0
+    error_message = "Zero keeps the group so that scaling down is an update, not a delete."
+  }
+}
+run "loadtest_node_count_is_bounded" {
+  command = plan
+  variables {
+    loadtest_nodes = 2
+  }
+  expect_failures = [var.loadtest_nodes]
+}

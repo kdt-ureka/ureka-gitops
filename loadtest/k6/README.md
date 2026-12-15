@@ -53,6 +53,17 @@ EKS dev는 공개 주소가 없다(`docs/eks-public.md`). 맥에서 돌릴 때�
 
 k6를 전용 네임스페이스 `loadtest`에서 Job으로 돌린다. 파일은 `environments/eks/dev/load/`에 있고, Argo CD에 넣지 않아 손으로 적용할 때만 생긴다. 명령은 저장소 맨 위 폴더에서 실행한다.
 
+스팟 노드 올리고 내리기 (`infra/environments/eks`):
+
+1. 비공개 EKS `terraform.tfvars`에 `loadtest_nodes = 1`을 넣는다.
+2. [scripts/eks/README.md](../../scripts/eks/README.md)의 `operate.py plan` → `plan.log`에 `aws_eks_node_group.loadtest[0]` 생성 1건만 있는지 확인 → `apply`.
+3. `kubectl --context ureka-eks get nodes -L ureka.io/pool`에 `loadtest` 노드가 Ready인지 본다.
+4. 시험이 끝나면 `loadtest_nodes = 0`으로 바꿔 같은 방법으로 plan(변경 1건)·apply 한다. **줄을 지우면 삭제 plan이 되어 도구가 거부한다.** 그룹은 EKS를 끌 때 함께 지워진다.
+
+내리는 순서: 결과 저장 → 실행 중인 k6 Job이 없는지 확인하고 삭제 → `loadtest_nodes = 0` 적용 → 노드가 사라졌는지 확인. 노드를 줄이면 실행 중인 시험은 보존되지 않는다. 이 노드의 로그는 CloudWatch로 수집하지 않으므로 k6 출력은 파일로 저장한다.
+
+EKS를 다시 켤 때 `loadtest_nodes` 줄이 남아 있으면 그 값대로 만들어진다. 시험이 없으면 0으로 둔다.
+
 시작 전에 확인할 것:
 
 - k6용 스팟 노드가 떠 있다. 라벨·taint가 `k6-job.yaml`의 `nodeSelector`·`tolerations`와 같아야 한다.

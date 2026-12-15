@@ -60,6 +60,15 @@ variable "desired_nodes" {
     error_message = "Choose two or three on-demand nodes. No autoscaler is installed."
   }
 }
+variable "loadtest_nodes" {
+  type        = number
+  default     = null
+  description = "Spot load generator nodes. null: no node group. 1: one node. 0: keep the group with no node."
+  validation {
+    condition     = var.loadtest_nodes == null ? true : contains([0, 1], var.loadtest_nodes)
+    error_message = "Use null, 0 or 1."
+  }
+}
 variable "addon_versions" {
   type = object({
     vpc-cni            = string
