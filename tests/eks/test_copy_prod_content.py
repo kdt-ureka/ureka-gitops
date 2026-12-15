@@ -228,6 +228,14 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('지원하지 않습니다', err.getvalue())
 
+    def test_verify_hash_ignores_only_migration_stamp_columns(self):
+        verify = (m.DIRECTORY / 'verify-hash.sql').read_text()
+        self.assertIn("WHEN 'catalog.contents' THEN ARRAY['updated_at','search_excluded_at']", verify)
+        self.assertIn("WHEN 'catalog.content_ott_availability' THEN ARRAY['url_checked_at','first_seen_at','last_seen_at','last_changed_at']", verify)
+        self.assertEqual(verify.count('ARRAY['), 3)  # two skip lists and the empty default
+        self.assertIn('_is_null', verify)  # NULL-ness of the ignored columns is still compared
+        self.assertIn('ELSE ARRAY[]::text[]', verify)
+
     def test_metadata_reviewed_flyway_range_and_prod_operated_columns(self):
         metadata = (m.DIRECTORY / 'metadata.sql').read_text()
         self.assertIn('latest::int <> 31', metadata)  # reviewed inventory is V31 only; V32+ must fail closed
