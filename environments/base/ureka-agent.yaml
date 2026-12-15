@@ -7,6 +7,9 @@ env:
     value: "false"
   - name: MOCK_MODE
     value: "true"
+  # 다른 관심사 버튼. 꺼진 동작이 기본이고, chat·recommend가 준비된 환경에서만 환경 values로 켠다.
+  - name: ALTERNATIVES_ENABLED
+    value: "false"
   # 같은 네임스페이스 Service 주소(Service 포트 80)
   - name: CONTENT_BASE_URL
     value: http://ureka-content
