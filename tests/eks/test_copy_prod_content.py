@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout, redirect_stderr
 import importlib.util
 import io
+import os
 import json
 from pathlib import Path
 import re
@@ -53,6 +54,12 @@ def operator(fake, **changes):
 
 
 class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        # The shared Job lifecycle is still tested through the apply path; the V31 rejection has its own test.
+        flag = patch.object(m, 'APPLY_SUPPORTED', True)
+        flag.start()
+        self.addCleanup(flag.stop)
+
     def execute(self, fake, **changes):
         op = operator(fake, **changes)
         out = io.StringIO()
@@ -206,6 +213,28 @@ class Lifecycle(unittest.TestCase):
         self.assertIn(('seed', 'rag.rerank_policies'), modes)
         self.assertIn(('ignored', 'catalog.flyway_schema_history'), modes)
         self.assertIn(('ignored', 'catalog.recent_searches'), modes)
+        # V21~V31 tables: member data is never copied; base rates are a seed compared after the copy.
+        self.assertIn(('ignored', 'catalog.member_content_ratings'), modes)
+        self.assertIn(('ignored', 'catalog.member_preference_events'), modes)
+        self.assertIn(('seed', 'rag.preference_base_rates'), modes)
+        self.assertEqual(len({name for _, name in modes}), len(modes))
+
+    def test_apply_is_rejected_for_v31_before_any_cluster_access(self):
+        with patch.dict(os.environ, {'UREKA_EXPECTED_ACCOUNT_ID': '1' * 12}), \
+                patch.object(m, 'APPLY_SUPPORTED', False), \
+                patch.object(m.Copy, 'preflight', side_effect=AssertionError('cluster access')), \
+                redirect_stderr(io.StringIO()) as err:
+            code = m.main(['apply', '--profile', 'p', '--confirm-env', 'prod'])
+        self.assertEqual(code, 1)
+        self.assertIn('지원하지 않습니다', err.getvalue())
+
+    def test_metadata_reviewed_flyway_range_and_prod_operated_columns(self):
+        metadata = (m.DIRECTORY / 'metadata.sql').read_text()
+        self.assertIn('latest::int <> 31', metadata)  # reviewed inventory is V31 only; V32+ must fail closed
+        # Only the recount time is excluded from seed fingerprints; activation flags must match dev.
+        self.assertIn("WHEN 'rag.preference_base_rates' THEN ARRAY['counted_at']", metadata)
+        self.assertNotIn('is_active', metadata.split('seed_fingerprints', 1)[1].split('SELECT md5(jsonb_build_object')[0].replace('-- preference_options is_active/is_available', ''))
+        self.assertEqual(metadata.count('ARRAY['), 2)
 
 
 if __name__ == '__main__':

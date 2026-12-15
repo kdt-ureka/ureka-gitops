@@ -48,7 +48,15 @@ FK 순서/지연 제약 및 원래 임베딩 활성 상태를 보존하기 위�
 
 ## 제외 표와 migration 근거
 
-검토한 content 소스: main `9d9c1ccb9367d5775feb9bfda54d9290a84dcb50`, V1~V20. 도구는 양쪽 V18~20의 동일 이력만 허용한다.
+검토한 content 소스: V1~V20은 main `9d9c1ccb9367d5775feb9bfda54d9290a84dcb50`. **V21~V31 반영(12/16)부터 도구는 양쪽 Flyway 최신 버전이 정확히 31이고 이력·체크섬이 같을 때만 동작한다**(V18~V30에서는 표 목록이 맞지 않아 거절). V32 이후는 새 표·표 의미 변경을 다시 검토하고 이 문서와 `policy.sql`을 갱신해야 하며, 그 전에는 닫힌 채로 실패한다.
+
+V31 기준 정책: `catalog.member_content_ratings`, `catalog.member_preference_events`는 회원 활동이라 복사하지 않는 `ignored`, `rag.preference_base_rates`는 `seed`다. seed 대조에서는 `rag.preference_base_rates`의 `counted_at`(다시 센 시각)만 뺀다. `catalog.preference_options`의 활성 상태(`is_active`·`is_available`)는 dev와 같아야 하며 dev에서 켠 선택지는 prod에서도 같이 켠다.
+
+**지원 범위(V31)**: 이미 데이터가 있는 prod를 dev와 대조하는 `verify`만 확인했다. 빈 prod에 처음 복사하는 `apply`는 V31에서 지원하지 않는다. `preference_base_rates`는 작품 수로 계산되는 파생 데이터라 빈 prod에서는 복사 전 대조(phase 2)에서 실패한다. 처음 복사가 다시 필요하면 파생값 사전 대조와 복사 뒤 재계산·검증을 먼저 설계한다.
+
+**잠금 주의**: 소스 SHARE 잠금과 apply 대상 ACCESS EXCLUSIVE 잠금은 `ignored` 표를 포함한 정책 전체에 걸린다. 따라서 `verify`도 그동안 dev의 회원 별점·취향 이벤트 쓰기를 잠금 대기시킬 수 있다. dev에 사용자 활동이 있을 때는 실행 시점을 판단한다.
+
+합성 DB 시험(`scripts/test-prod-content-copy.py`)은 아직 V18~V20만 허용하며 V31 기준으로는 돌려 보지 않았다.
 
 | 제외 표 | 이유·근거 |
 |---|---|

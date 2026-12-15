@@ -24,7 +24,10 @@ INSERT INTO copy_policy VALUES
 ('seed', 'catalog.mapping_group_rules'),
 ('seed', 'catalog.mapping_genre_rules'),
 ('seed', 'rag.rerank_policies'),
+('seed', 'rag.preference_base_rates'),
 ('ignored', 'catalog.recent_searches'),
+('ignored', 'catalog.member_content_ratings'),
+('ignored', 'catalog.member_preference_events'),
 ('ignored', 'catalog.search_daily_counts'),
 ('ignored', 'catalog.subject_cleanup_receipts'),
 ('ignored', 'catalog.flyway_schema_history');
