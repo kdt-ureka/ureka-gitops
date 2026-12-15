@@ -259,9 +259,10 @@ def check_shape(env, svc):
         replicas = o["spec"].get("replicas", 1)
         # chat 두 앱만 dev에서 잠시 0개를 허용한다(0006 마이그레이션 전 DB 점검 동안 구 Pod를 띄우지 않기 위함).
         paused_ok = replicas == 0 and name in DEV_PAUSABLE
-        fixed_two = replicas == 2 and name == "ureka-chat-worker"
+        # chat-worker는 평소 2개. AI 단계 부하를 다시 잴 때만 잠시 3개를 허용한다(측정 뒤 되돌린다).
+        fixed_two = replicas in (2, 3) and name == "ureka-chat-worker"
         if env == "dev" and replicas != 1 and not paused_ok and not fixed_two:
-            errors.append(f"dev: {name} replicas={replicas}(dev는 모두 1, chat-worker만 2, chat·chat-worker는 잠시 0 허용)")
+            errors.append(f"dev: {name} replicas={replicas}(dev는 모두 1, chat-worker만 2 또는 3, chat·chat-worker는 잠시 0 허용)")
     if env == "prod" and auth and auth["spec"].get("replicas") != 2:
         errors.append("prod: auth는 2개(50% 카나리)여야 한다")
     # Deployment ↔ Rollout을 바꿀 때 HPA가 없는 대상을 가리키면 개수가 늘지 않는다.
