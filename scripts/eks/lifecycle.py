@@ -76,7 +76,7 @@ DOWN = (
 )
 SERVICES = ('auth', 'chat', 'content', 'ops', 'recommend', 'frontend', 'agent')
 # 일부 환경에만 있는 서비스. argocd/eks/apps/values.yaml의 services[].envs와 같아야 한다.
-SERVICE_ENVS = {'agent': ('dev',)}
+SERVICE_ENVS = {'agent': ('dev', 'prod')}
 # 카나리(Rollout)로 배포하는 서비스. environments/eks/<env>의 rollout.enabled와 같아야 한다.
 CANARY_SERVICES = {'dev': ('auth', 'content'), 'prod': ('auth',)}
 

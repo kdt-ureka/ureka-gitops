@@ -2,6 +2,9 @@
 alb:
   enabled: true
   sourceCidrs: []
+# 체류시간 Agent 허용 규칙(chat → agent → content). prod에 agent를 올리면서 켠다.
+agent:
+  enabled: true
 metrics:
   enabled: false
   chatEnabled: false
