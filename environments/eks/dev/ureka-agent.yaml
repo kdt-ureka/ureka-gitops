@@ -5,8 +5,8 @@
 image:
   requireRegistry: true
   repository: ureka/agent
-  tag: sha-3814e424891bb0cd1298a54e6c7214b2cb4d6e7e
-  digest: sha256:2dcde6e4953c3d8a378b5d403a1677076e0657e461b9d05d75f298a5c94841ce
+  tag: sha-49d4f334677d9538606b906c30bb5bc073f739e0
+  digest: sha256:ecd070bb70d278604e55ad48f7497c8b80d800ab64f68cf9532a614f5801bd72
   pullPolicy: IfNotPresent
 
 # CPU 요청 15m·상한 400m: HPA 최대와 동시 갱신 때도 Quota(dev 요청 1600m·상한 15) 안에 들게 작게 둔다. 대부분 Gemini 응답 대기다.
