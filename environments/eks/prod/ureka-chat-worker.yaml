@@ -23,7 +23,14 @@ resources:
 
 # prod 논리 DB·계정(#63 이름 규칙). api(ureka-chat.yaml)와 같아야 한다(scripts/check-charts.sh가 비교).
 # RECOMMEND_COMPLETION_RESERVE_SECONDS=2는 base의 dev 임시값을 그대로 쓴다(운영값은 실측 뒤 chat 담당과 확정).
-replicaCount: 3
+# worker는 Pod당 한 번에 한 건을 처리한다(동시에 처리하는 AI 답변 수 = 개수, CPU로는 대기 작업을 알 수 없어 개수를 고정한다).
+# 12/15 dev 시험(DB 방식, 호출 12건, 1회): 동시 6명에서 2개는 p95 11.7초·성공률 91.7%, 3개는 8.6초·100%였다.
+# 사용성 테스트(12/16~12/17)의 동시 사용에 대비해 4개로 늘린다(이론 처리량 분당 약 48건: 건당 5초·다른 지연 없음 가정, 3개는 약 36건).
+# AI 호출 시간(약 5초)은 그대로이고, 대기와 AI_TIMEOUT이 줄 것으로 기대한다.
+# 평상시 prod Quota 사용: pods 14/26. 동시 갱신 최악 계산은 resourcequota.yaml 주석(파드 25). worker 풀 기본값이 3(overflow 0)이라 4개면 프로세스별 최대 연결 예산이 +3이다.
+# 5개 이상은 이 계산에 들어 있지 않다. 늘리기 전에 실제 Quota 사용량·노드 스케줄 여유·공유 DB 연결 예산을 확인하고,
+# 그 개수 기준 surge를 포함한 다음 배포 예산을 다시 계산한 뒤 이 값과 Quota를 PR로 맞춘다.
+replicaCount: 4
 envOverrides:
   RECOMMEND_WATCHED_CONTENT_IDS_ENABLED: "true"
   CHAT_RECOMMEND_NOTICE_CONTEXT_ENABLED: "true"
