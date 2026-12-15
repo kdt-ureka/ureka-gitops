@@ -12,7 +12,7 @@ image:
   digest: sha256:27e62cb51a45ebdd0e7aab3f002d46a79a9eecf08bf1fdf9b93723ceb81e0f7b
   pullPolicy: IfNotPresent
 
-# CPU는 dev와 같은 값. 메모리 상한은 prod Quota(limits.memory 9Gi)에 3개+갱신 여분이 들도록 320Mi(실사용 약 90Mi).
+# CPU는 dev와 같은 값(60m/300m). 메모리 상한 320Mi는 dev(384Mi)와 다른 prod 전용 값이다: prod Quota(limits.memory 10Gi)에 worker 3개+갱신 여분이 들도록 낮췄다(dev 관찰 실사용 약 90Mi, 생성·후처리 peak는 미확인). 배포 뒤 OOMKilled·재시작이 보이면 중단하고 384Mi로 되돌린다.
 resources:
   requests:
     cpu: 60m
