@@ -8,20 +8,27 @@
 image:
   requireRegistry: true
   repository: ureka/chat
-  tag: sha-ba2877a9c1055f7711836c09cf542ca4d5ab8dc2
-  digest: sha256:c471908698ed99c2a97307b0ddadf9e7ba0fd45415ba04cf4f661d9e35f14090
+  tag: sha-56082e85dfe5d02bce506d8f51a0159d338a782b
+  digest: sha256:27e62cb51a45ebdd0e7aab3f002d46a79a9eecf08bf1fdf9b93723ceb81e0f7b
   pullPolicy: IfNotPresent
 
-# EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
+# CPU는 dev와 같은 값. 메모리 상한은 prod Quota(limits.memory 9Gi)에 3개+갱신 여분이 들도록 320Mi(실사용 약 90Mi).
 resources:
   requests:
-    cpu: 200m
+    cpu: 60m
     memory: 128Mi
   limits:
-    cpu: 500m
-    memory: 384Mi
+    cpu: 300m
+    memory: 320Mi
 
 # prod 논리 DB·계정(#63 이름 규칙). api(ureka-chat.yaml)와 같아야 한다(scripts/check-charts.sh가 비교).
 # RECOMMEND_COMPLETION_RESERVE_SECONDS=2는 base의 dev 임시값을 그대로 쓴다(운영값은 실측 뒤 chat 담당과 확정).
+replicaCount: 3
 envOverrides:
+  RECOMMEND_WATCHED_CONTENT_IDS_ENABLED: "true"
+  CHAT_RECOMMEND_NOTICE_CONTEXT_ENABLED: "true"
+  CHAT_AGENT_PERSON_ENABLED: "true"
+  CHAT_CLICK_PREFERENCE_ENABLED: "true"
+  CHAT_COUNTRY_PREFERENCES_ENABLED: "true"
+  CHAT_PREFERENCE_EVENTS_ENABLED: "true"
   DATABASE_URL: postgresql+psycopg://chat_db_prod_app:$(DB_PASSWORD)@postgres:5432/chat_db_prod
