@@ -8,8 +8,8 @@ image:
   requireRegistry: true
   repository: ureka/chat
   # chat main ba2877a: 체류시간 Agent 판단·추천 접수 API(#86), 줄거리 찾기 응답 복원(#88). 마이그레이션 0007_agent_browser(PreSync Job). 되돌리기는 gitops#164 본문의 조건을 먼저 확인한다(Job 끄기는 base가 아니라 이 환경 파일에서).
-  tag: sha-ba2877a9c1055f7711836c09cf542ca4d5ab8dc2
-  digest: sha256:c471908698ed99c2a97307b0ddadf9e7ba0fd45415ba04cf4f661d9e35f14090
+  tag: sha-d9c73a4d0285231cca1add8435e4f64d7f9422a5
+  digest: sha256:32ee16fbc0ba85962a38dd42a7a1e0a48888d429da8ea596a51ace123fefb1b1
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
@@ -46,3 +46,4 @@ autoscaling:
 envOverrides:
   CHAT_WORKER_MODE: sqs
   RECOMMEND_WATCHED_CONTENT_IDS_ENABLED: "true"
+  CHAT_RECOMMEND_NOTICE_CONTEXT_ENABLED: "true"

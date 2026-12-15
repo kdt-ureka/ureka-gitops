@@ -8,8 +8,8 @@ image:
   requireRegistry: true
   repository: ureka/content
   # content main 4942f86: 직접 검색한 것만 인기 검색어로 센다. 마이그레이션 없음.
-  tag: sha-4942f8648dd9ea9521fc0dc658f270fc0af4835a
-  digest: sha256:5813ead036d7a6a50b82b3705d53cfd0e02f1d21869346ac2708ddee6b527efa
+  tag: sha-dfd2f0878ebadbc1353202c79b9d455a22cfb008
+  digest: sha256:6ee50537ab640ab87c4a21d4a5f0cbd96b35f5ee5446db0292a0648a9512a363
   pullPolicy: IfNotPresent
 
 # JVM: limit 768Mi + base의 -Xmx256m(EC2 dev와 같은 값). EKS에서 kubectl top으로 다시 잰다.
