@@ -151,6 +151,9 @@ expect "turnstile Secret 누락 복구 상태: 스위치 false·비밀키 선택
 off="$(helm template t "$chart" -f environments/base/ureka-auth.yaml -f environments/eks/prod/ureka-auth.yaml --set "image.registry=$reg" --set-string envOverrides.TURNSTILE_ENABLED=false)"
 expect "turnstile false만 바꾸면 비밀키 필수 참조가 남는다(Secret이 없으면 복구 안 됨)" "$off" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | map(select(.name=="TURNSTILE_SECRET_KEY"))[0].valueFrom.secretKeyRef.optional==false'
 
+# 11-1) prod auth 구글 로그인(AUTH-004). 키는 선택 참조(Secret이 없어도 Pod가 뜨고 구글 로그인만 꺼짐), 주소는 공개 주소다.
+expect "구글 로그인: 키 선택 참조·공개 주소" "$on" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | ((map(select(.name=="SSO_GOOGLE_CLIENT_ID"))[0].valueFrom.secretKeyRef.optional==true) and (map(select(.name=="SSO_GOOGLE_CLIENT_SECRET"))[0].valueFrom.secretKeyRef.optional==true) and (map(select(.name=="SSO_REDIRECT_BASE_URL"))[0].value=="https://ureka.magonjal.com") and (map(select(.name=="SSO_FRONTEND_CALLBACK_URL"))[0].value=="https://ureka.magonjal.com/sso/callback"))'
+
 # 11) serviceAccount(gitops#53 IRSA): 기본은 아무것도 안 만들고, create=true면 역할 ARN 주석이 있는 ServiceAccount + Pod 연결. 토큰은 계속 안 넣는다
 role=arn:aws:iam::123456789012:role/ureka-eks-chat-sqs-api
 off="$(render tests/chart/api-with-migration.yaml)"

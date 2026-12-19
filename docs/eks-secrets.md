@@ -29,6 +29,7 @@ prod도 같은 구조(ureka/eks/prod/*, ureka-eks-eso-prod, prod:ureka-secrets-r
 | `ureka/eks/dev/chat-ai` | `AI_MODE`, `AI_API_KEY` | 같은 스크립트(필수: EC2에 `ureka-chat-ai`가 없으면 복사 전체를 멈춤) |
 | `ureka/eks/prod/app` | 아래 12개(새 값) | `scripts/eks/seed_prod_secrets.py`(아래 'prod 순서') |
 | `ureka/eks/prod/ses-smtp` | `MAIL_USERNAME`, `MAIL_PASSWORD` → Secret `ureka-auth-mail` | `scripts/ses/create-smtp-secret.py`(gitops#91, `docs/ses.md`). prod만 연결 |
+| `ureka/eks/prod/sso-google` | `SSO_GOOGLE_CLIENT_ID`, `SSO_GOOGLE_CLIENT_SECRET` → Secret `ureka-auth-sso-google` | 사람이 구글 콘솔에서 만들어 직접 넣음(아래 '구글 로그인 켜기와 끄기'). prod만 연결 |
 | `ureka/eks/prod/chat-ai` | 위와 같음 | prod용 키가 정해지면(아직 끔) |
 
 비용: 비밀 5개 × $0.40/월 = 약 $2/월, API 호출은 1시간 새로 고침 기준 월 $0.1 미만(가정, 계산기로 재확인).
@@ -303,6 +304,20 @@ prod auth는 `TURNSTILE_ENABLED=true`이고 비밀키(`ureka-auth-turnstile`의 
 | 운영 중 Cloudflare 장애(503) | 기본은 503 유지. 끄려면 CN이 판단하고 공개 입구 제한 같은 다른 막기를 먼저 건다(`07-봇확인-Turnstile.md` 8-2) |
 
 끄는 순간 비회원 발급과 인증 메일이 **확인 없이 열린다**. 끈 시각, 이유, 다시 켠 뒤 확인한 결과를 기록한다. 비밀키를 바꾸면 ESO 동기화 뒤 auth Pod를 교체하고 새 Pod로 다시 확인한다(Secret 갱신만으로는 실행 중인 Pod의 환경 변수가 바뀌지 않는다). 값은 로그·화면·리뷰에 출력하지 않는다.
+
+## 구글 로그인 켜기와 끄기 (prod auth, AUTH-004)
+
+원격 비밀 `ureka/eks/prod/sso-google`(JSON 속성 `SSO_GOOGLE_CLIENT_ID`, `SSO_GOOGLE_CLIENT_SECRET`) → Secret `ureka-auth-sso-google` → auth 환경 변수. prod만 연결한다. 키는 **선택 참조**라서 없으면 Pod는 뜨고 구글 로그인만 꺼진다.
+
+켜는 순서:
+
+1. 구글 콘솔에서 운영용 클라이언트를 만든다. 승인된 리디렉션 URI는 `https://ureka.magonjal.com/api/auth/v1/sso/google/callback`이다.
+2. 나온 값 2개를 Secrets Manager의 `ureka/eks/prod/sso-google`에 바로 넣는다. 암호화 키는 기본(`aws/secretsmanager`)으로 둔다.
+3. prod 비밀 앱을 수동 Sync하고 `ureka-auth-sso-google`이 SecretSynced인지 본다. 원격 비밀이 없으면 이 ExternalSecret만 오류가 된다.
+4. 소셜 로그인이 들어간 auth 이미지로 바꾸고 prod auth를 수동 Sync한다. 카나리를 확인한 뒤 승격한다.
+5. 승격이 끝난 뒤 구글 버튼이 있는 프론트를 배포한다. 카나리 중에는 이전 Pod에 소셜 로그인 경로가 없다.
+
+끄기: 프론트에서 버튼을 빼고, `environments/eks/prod/secrets.yaml`의 `enabledBundles`에서 `sso-google`을 뺀다. prod 비밀 앱은 prune이 꺼져 있어서 ExternalSecret `ureka-auth-sso-google`을 직접 지워야 한다(Secret도 같이 지워진다). 그다음 auth Pod를 교체해야 실제로 꺼진다. 키를 바꿀 때도 ESO 동기화 뒤 auth Pod를 교체한다.
 
 ## 로컬 검증 (AWS·클러스터 불필요)
 
