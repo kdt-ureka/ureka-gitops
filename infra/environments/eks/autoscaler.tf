@@ -23,7 +23,7 @@ resource "aws_iam_role" "autoscaler" {
 }
 
 # 조회는 리소스 단위 제한이 없는 동작이다. 크기를 바꾸는 동작은 일반 노드 그룹의 ASG(EKS가 붙이는 태그)로만 좁힌다.
-# 부하 시험용 노드 그룹은 여기서 제외되어 늘리거나 줄일 수 없다.
+# 부하 시험용 그룹은 제외한다. 이번 시험은 증설만 하므로 인스턴스 종료 권한도 주지 않는다.
 resource "aws_iam_role_policy" "autoscaler" {
   count = local.autoscaler_count
   name  = "cluster-autoscaler"
@@ -51,10 +51,10 @@ resource "aws_iam_role_policy" "autoscaler" {
         Effect = "Allow"
         Action = [
           "autoscaling:SetDesiredCapacity",
-          "autoscaling:TerminateInstanceInAutoScalingGroup",
         ]
         Resource = "*"
         Condition = { StringEquals = {
+          "aws:ResourceTag/k8s.io/cluster-autoscaler/enabled"       = "true"
           "aws:ResourceTag/k8s.io/cluster-autoscaler/${local.name}" = "owned"
           "aws:ResourceTag/eks:nodegroup-name"                      = aws_eks_node_group.this.node_group_name
         } }

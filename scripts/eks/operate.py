@@ -61,6 +61,27 @@ def checked_review(review, token, source, plan_hash, account, now):
         raise SafeError("plan 유효 시간(1시간)이 지났습니다. 새 plan이 필요합니다.")
 
 
+def needs_autoscaler_stop(plan):
+    """Existing general node group resize in/into CA mode requires a stopped CA.
+    Initial creation and ordinary fixed-size (max 3) operation are unchanged.
+    """
+    for resource in plan.get("resource_changes", []):
+        if resource.get("address") != "aws_eks_node_group.this":
+            continue
+        change = resource["change"]
+        if change["actions"] != ["update"]:
+            continue
+        before = (change.get("before") or {}).get("scaling_config")
+        after = (change.get("after") or {}).get("scaling_config")
+        if not before or not after:
+            # Cannot establish that an update preserves the node size.
+            return True
+        if before != after and (before[0].get("max_size") == 4 or after[0].get("max_size") == 4
+                                or before[0].get("max_size") is None or after[0].get("max_size") is None):
+            return True
+    return False
+
+
 def summarize(plan, destroy):
     if plan.get("errored") or plan.get("complete") is False:
         raise SafeError("완전한 plan이 아닙니다.")
@@ -209,11 +230,16 @@ class Operator:
         if variables.get("aws_region", {}).get("value") != "ap-northeast-2":
             raise SafeError("현재 운영 도구는 서울 리전만 지원합니다.")
         counts = summarize(parsed, destroy)
+        ca_stop_required = needs_autoscaler_stop(parsed)
+        if ca_stop_required and not getattr(self.args, "confirm_autoscaler_stopped", False):
+            raise SafeError("CA 모드의 노드 크기 변경은 금지됩니다. CA 중지·작업량 축소·배출 확인 후 "
+                            "--confirm-autoscaler-stopped로 새 plan을 검토하세요(docs/eks-autoscaler.md).")
         if source != source_digest():
             raise SafeError("plan 도중 코드·설정이 바뀌었습니다. 새 plan을 만들어 주세요.")
         review = dict(source=source, plan_sha256=digest(plan_path),
                       account=identity["Account"], principal=identity["Arn"],
-                      created=time.time(), destroy=destroy, counts=counts)
+                      created=time.time(), destroy=destroy, counts=counts,
+                      ca_stop_required=ca_stop_required)
         (folder / "review.json").write_text(json.dumps(review, sort_keys=True))
         for path in folder.iterdir():
             os.chmod(path, 0o600)
@@ -233,6 +259,8 @@ class Operator:
         self.init()
         checked_review(review, self.args.confirm, source_digest(),
                        digest(folder / "saved.tfplan"), identity["Account"], time.time())
+        if review.get("ca_stop_required") and not getattr(self.args, "confirm_autoscaler_stopped", False):
+            raise SafeError("CA 중지·작업량 축소·배출을 재확인해야 합니다(--confirm-autoscaler-stopped).")
         if review["principal"] != identity["Arn"]:
             raise SafeError("plan을 만든 로그인 주체와 다릅니다. 새 plan이 필요합니다.")
         # A worktree/branch name is irrelevant; executed code must match merged main.
@@ -291,6 +319,8 @@ def main():
     parser.add_argument("--review-dir")
     parser.add_argument("--confirm")
     parser.add_argument("--confirm-cleanup")
+    parser.add_argument("--confirm-autoscaler-stopped", action="store_true",
+                        help="CA stopped, workloads reduced and node drain checked (required at plan and apply).")
     args = parser.parse_args()
     if args.action == "apply" and (not args.review_dir or not args.confirm):
         parser.error("apply에는 --review-dir와 --confirm이 필요합니다.")

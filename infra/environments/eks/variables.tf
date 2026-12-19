@@ -63,7 +63,7 @@ variable "desired_nodes" {
 variable "autoscaler_enabled" {
   type        = bool
   default     = false
-  description = "Cluster Autoscaler IRSA role and node group max 4. The autoscaler changes the running size; a later apply sets it back to desired_nodes."
+  description = "Scale-up-only Cluster Autoscaler IRSA role and node group max 4. While CA is running, freeze EKS Terraform changes; see docs/eks-autoscaler.md."
 }
 variable "loadtest_nodes" {
   type        = number

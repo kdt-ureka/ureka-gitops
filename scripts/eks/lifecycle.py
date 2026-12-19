@@ -1034,6 +1034,8 @@ def main(argv=None):
     parser.add_argument('--review-dir')
     parser.add_argument('--confirm')
     parser.add_argument('--confirm-cleanup')
+    parser.add_argument('--confirm-autoscaler-stopped', action='store_true',
+                        help='CA stopped, workloads reduced and node drain checked (plan and apply).')
     parser.add_argument('--confirm-residue')
     parser.add_argument('--verify-existing', action='store_true', help='content 단계에서 기존 prod를 읽기 전용 대조, COPY 없음')
     parser.add_argument('--confirm-env', choices=('dev', 'prod'))

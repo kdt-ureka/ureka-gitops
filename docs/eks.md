@@ -12,7 +12,7 @@ network/data의 선후행 작업은 별도다. 운영 도구 추가 전 저장�
 ## 설계와 비용
 
 - EKS 1.37, 표준 지원만 사용. API는 private + CN 공인 IPv4 /32 제한 public. IP가 바뀌면 비공개 tfvars를 고치고 Terraform으로 API CIDR을 변경한다. CIDR 갱신은 Kubernetes API 접속을 요구하지 않는다.
-- private AL2023 x86_64 t3.large on-demand 2대(min 2/max 3). 별도 autoscaler 없음. 3대는 `desired_nodes=3`으로 명시 변경한다. Spot은 재생성·멘토링 안정성을 위해 보류.
+- private AL2023 x86_64 t3.large on-demand 2대(min 2/max 3). 기본은 autoscaler 없음. 3대는 `desired_nodes=3`으로 명시 변경한다. 선택적 자동 증설 시험은 [별도 절차](eks-autoscaler.md)를 따른다(자동 축소 금지). Spot은 재생성·멘토링 안정성을 위해 보류.
 - EC2 단일 8Gi 호스트의 limit 합계 약 73%라는 인수인계 기록을 출발점으로 16Gi 총량을 선택했다. 실측 재확인 전이며 allocatable·DaemonSet 예약·동시 ingest·카나리·AZ별 PVC 배치를 감안해 실제 request/사용량을 확인한다. 2대가 Pod 분산이나 장애 시 용량을 보장하지는 않는다.
 - 노드 공인 IP·SSH·SSM 없음. IMDSv2 필수, hop limit 1. hostNetwork Pod와 특권 Pod까지 IMDS가 차단되는 것은 아니므로 #62 Pod Security도 필요하다.
   #64 ALB 컨트롤러 설치 시 IMDS 조회 대신 `region`·`vpcId`를 명시한다.
@@ -77,7 +77,7 @@ plan 검토: subnet Tier/AZ, private route의 중복 소유권 없음, 관리자
 ## 끄기 (검토 후 CN 실행)
 
 1. 필요한 관측 데이터·DB를 백업/보존한다. EKS 재생성으로 local PVC 데이터는 복구되지 않는다.
-2. Argo CD 자동 동기화/자원 재생성을 멈추고 앱·Ingress·LoadBalancer Service를 삭제한다. 공개 입구를 켰다면 [eks-public.md 끄기 순서](eks-public.md#끄기-순서-하나로-고정)대로 `ureka-prod-public-ingress`를 먼저 지운다. ALB/NLB·target group·컨트롤러가 만든 SG/ENI가 실제 제거될 때까지 컨트롤러를 살려 둔다. PVC는 백업·reclaimPolicy 확인 후 삭제, EBS 삭제/잔존을 확인한다.
+2. CA를 등록했다면 [증설 시험 종료 절차](eks-autoscaler.md#3-terraformca-소유권과-종료고정-3대-복귀)에 따라 Application을 Foreground 삭제하고 컨트롤러 종료를 확인한다. Argo CD 자동 동기화/자원 재생성을 멈추고 앱·Ingress·LoadBalancer Service를 삭제한다. 공개 입구를 켰다면 [eks-public.md 끄기 순서](eks-public.md#끄기-순서-하나로-고정)대로 `ureka-prod-public-ingress`를 먼저 지운다. ALB/NLB·target group·컨트롤러가 만든 SG/ENI가 실제 제거될 때까지 컨트롤러를 살려 둔다. PVC는 백업·reclaimPolicy 확인 후 삭제, EBS 삭제/잔존을 확인한다.
 3. data의 `eks_node_security_group_ids=[]`로 복원하고 **data만 plan/apply**해 외부 SG 참조를 먼저 제거한다. 생략하면 EKS node SG 삭제가 DependencyViolation으로 막힌다.
 4. EKS에서 `AWS_PROFILE=ureka-admin terraform plan -destroy -out=eks-destroy.tfplan` 검토 후 `AWS_PROFILE=ureka-admin terraform apply eks-destroy.tfplan`. 애드온→노드→클러스터 순서와 함께 NAT/default route/EIP를 제거한다. network/data/shared는 destroy하지 않는다.
 5. CN이 EKS·노드/ASG·NAT·EIP·EBS·ALB/ENI 잔존과 비용을 확인한다. kubeconfig의 옛 context를 로컬에서 제거한다. 별도 RDS/EC2는 해당 운영 절차로 중지한다. Terraform 밖 PVC/ALB와 retained EBS는 자동 삭제를 가정하지 않는다.

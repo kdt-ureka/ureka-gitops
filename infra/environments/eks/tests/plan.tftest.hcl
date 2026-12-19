@@ -321,7 +321,23 @@ run "autoscaler_enabled" {
     error_message = "Autoscaler role trusts only its own ServiceAccount."
   }
   assert {
-    condition = jsondecode(aws_iam_role_policy.autoscaler[0].policy).Statement[1].Condition.StringEquals["aws:ResourceTag/eks:nodegroup-name"] == "ureka-eks-general" && toset(jsondecode(aws_iam_role_policy.autoscaler[0].policy).Statement[1].Action) == toset(["autoscaling:SetDesiredCapacity", "autoscaling:TerminateInstanceInAutoScalingGroup"])
+    condition = jsondecode(aws_iam_role_policy.autoscaler[0].policy).Statement[1].Condition.StringEquals == {
+      "aws:ResourceTag/eks:nodegroup-name"                  = "ureka-eks-general"
+      "aws:ResourceTag/k8s.io/cluster-autoscaler/enabled"   = "true"
+      "aws:ResourceTag/k8s.io/cluster-autoscaler/ureka-eks" = "owned"
+    } && toset(jsondecode(aws_iam_role_policy.autoscaler[0].policy).Statement[1].Action) == toset(["autoscaling:SetDesiredCapacity"])
     error_message = "Size changes are limited to the general node group."
+  }
+}
+
+run "fixed_three_without_autoscaler" {
+  command = plan
+  variables {
+    desired_nodes      = 3
+    autoscaler_enabled = false
+  }
+  assert {
+    condition     = aws_eks_node_group.this.scaling_config[0].desired_size == 3 && aws_eks_node_group.this.scaling_config[0].max_size == 3 && length(aws_iam_role.autoscaler) == 0
+    error_message = "The existing fixed-three path must remain available."
   }
 }

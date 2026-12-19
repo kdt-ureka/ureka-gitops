@@ -5,7 +5,7 @@ The account ID never goes to Git, any argv (this tool's or kubectl's), or the sc
 from UREKA_EXPECTED_ACCOUNT_ID, compared with STS, substituted into the IRSA role ARN placeholder in memory and
 passed to kubectl on standard input. Raw output of failed commands is kept only in the local 0600
 .local/eks/last-error.log (inherited Operator.run); do not share it.
-check:  account/cluster/context, IAM role present, exactly one node group tagged for autodiscovery,
+check:  account/cluster/context, IAM role present, exactly one matching ASG owned by the general EKS node group,
         server dry-run (no cluster change).
 apply:  same checks, then server-side apply of the Application only (a person then Syncs it in Argo CD).
 """
@@ -33,13 +33,16 @@ def inject_account(source, account):
 
 
 def tagged_groups(groups, cluster):
-    """Auto Scaling groups the autoscaler would manage: both discovery tags present."""
-    found = []
-    for group in groups:
-        tags = {t["Key"]: t.get("Value") for t in group.get("Tags", [])}
-        if DISCOVERY_TAG in tags and tags.get(f"k8s.io/cluster-autoscaler/{cluster}") is not None:
-            found.append(group)
-    return found
+    """Match the chart's three exact ASG tag values (not just tag presence)."""
+    expected = {
+        DISCOVERY_TAG: "true",
+        f"k8s.io/cluster-autoscaler/{cluster}": "owned",
+        "eks:nodegroup-name": f"{cluster}-general",
+    }
+    return [group for group in groups if all(
+        {t["Key"]: t.get("Value") for t in group.get("Tags", [])}.get(key) == value
+        for key, value in expected.items()
+    )]
 
 
 class Register(Operator):
@@ -55,21 +58,34 @@ class Register(Operator):
         return identity
 
     def preflight(self):
+        # The Application, role and discovery tags are pinned to this cluster.
+        if self.args.cluster_name != "ureka-eks":
+            raise SafeError("Application이 고정된 ureka-eks 클러스터만 지원합니다.")
         identity = self.destination()
-        # autoscaler_enabled=true apply 전이면 역할이 없다. 없는 채로 등록하면 STS가 거절해 컨트롤러가 일을 못 한다.
         try:
             self.aws("iam", "get-role", "--role-name", ROLE)
         except SafeError:
-            raise SafeError("IAM 역할 ureka-eks-cluster-autoscaler가 없습니다. Terraform autoscaler_enabled=true apply를 먼저 해 주세요.")
+            raise SafeError("IAM 역할 조회 실패. 역할 생성 여부·조회 권한·비공개 로그를 확인해 주세요.") from None
+        cluster = self.args.cluster_name
+        general = f"{cluster}-general"
+        nodegroup = self.aws("eks", "describe-nodegroup", "--cluster-name", cluster,
+                             "--nodegroup-name", general)["nodegroup"]
+        asg_names = [g["name"] for g in nodegroup["resources"]["autoScalingGroups"]]
+        if (nodegroup.get("clusterName") != cluster or nodegroup.get("nodegroupName") != general
+                or nodegroup.get("status") != "ACTIVE" or len(asg_names) != 1):
+            raise SafeError("일반 EKS 노드 그룹의 소속·상태·ASG를 확인하지 못했습니다.")
         groups = self.aws("autoscaling", "describe-auto-scaling-groups",
                           "--filters", f"Name=tag-key,Values={DISCOVERY_TAG}")["AutoScalingGroups"]
-        found = tagged_groups(groups, self.args.cluster_name)
-        if len(found) != 1:
-            raise SafeError(f"자동 탐색 태그가 붙은 노드 그룹이 정확히 하나가 아닙니다({len(found)}개). "
-                            "일반 노드 그룹만 태그되어야 하고, 부하 시험용 그룹은 제외되어야 합니다.")
-        if found[0].get("MaxSize", 0) <= found[0].get("DesiredCapacity", 0):
-            raise SafeError("노드 그룹 최대 크기가 현재 크기와 같아 늘릴 수 없습니다. "
-                            "Terraform autoscaler_enabled=true로 최대 4를 적용했는지 확인해 주세요.")
+        found = tagged_groups(groups, cluster)
+        if len(found) != 1 or found[0].get("AutoScalingGroupName") != asg_names[0]:
+            raise SafeError("자동 탐색 태그와 일반 EKS 노드 그룹의 실제 ASG가 일치하지 않습니다. "
+                            "실제 ASG의 태그를 확인해 주세요.")
+        minimum, desired, maximum = (found[0].get(key) for key in ("MinSize", "DesiredCapacity", "MaxSize"))
+        if (any(type(size) is not int for size in (minimum, desired, maximum))
+                or minimum != 2 or maximum != 4 or not minimum <= desired <= maximum):
+            raise SafeError("일반 ASG의 크기 범위가 예상(min 2/max 4)과 다릅니다.")
+        if desired == maximum:
+            print("주의: 일반 ASG가 최대 크기입니다. 재등록은 가능하지만 추가 증설 여유가 없습니다.")
         return inject_account(APP.read_text(), identity["Account"])
 
     def register(self):

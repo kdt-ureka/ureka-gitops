@@ -42,6 +42,10 @@ python3 scripts/eks/operate.py plan \
 
 계정 조회 → backend 초기화 → validate → 저장 plan → 검사 순서다. 초기화는 S3 상태와
 연결하며 backend 이전·workspace 생성은 하지 않는다. 생성 계획에 삭제·교체가 있으면 중단한다.
+CA 증설 시험 중에는 EKS Terraform 작업을 동결한다. 기존 일반 그룹의 CA 모드(max 4) 크기 변경을
+계획하는 경우 [CA 중지·배출·복구 절차](../../docs/eks-autoscaler.md)를 먼저 수행하고
+plan과 apply 양쪽에 `--confirm-autoscaler-stopped`를 추가해야 한다(운영자 확인 선언, 자동 검증 아님).
+일반 고정 3대 운영은 기존과 동일하다.
 계획은 `.local/eks/review-…/`에 저장되고, 폴더 경로와 확인값이 출력된다.
 `review.json`에는 계정·로그인 주체 ARN(SSO 세션 이름)이 포함되므로 공유하지 않는다.
 그 폴더의 `plan.log`에서 자원별 변경·권한·비용을 직접 검토한다. 숫자 합계만 보고 승인하지 않는다.

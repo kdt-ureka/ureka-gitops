@@ -1,5 +1,8 @@
 """Cluster Autoscaler registration; no AWS or cluster access."""
 import importlib.util
+import io
+import json
+from contextlib import redirect_stdout
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +22,17 @@ CLUSTER = {"arn": f"arn:aws:eks:ap-northeast-2:{ACCOUNT}:cluster/ureka-eks", "st
 CONFIG = ('{"current-context": "ureka-eks", "contexts": [{"context": {"cluster": "c"}}],'
           ' "clusters": [{"name": "c", "cluster": {"server": "https://example.invalid"}}]}')
 TAGS = [{"Key": "k8s.io/cluster-autoscaler/enabled", "Value": "true"},
-        {"Key": "k8s.io/cluster-autoscaler/ureka-eks", "Value": "owned"}]
+        {"Key": "k8s.io/cluster-autoscaler/ureka-eks", "Value": "owned"},
+        {"Key": "eks:nodegroup-name", "Value": "ureka-eks-general"}]
+
+
+def group(tags=TAGS, **kwargs):
+    return {"Tags": tags, "MinSize": 2, "MaxSize": 4, "DesiredCapacity": 3,
+            "AutoScalingGroupName": "general-asg", **kwargs}
+
+
+SPOT = group([*TAGS[:2], {"Key": "eks:nodegroup-name", "Value": "ureka-eks-loadtest"}],
+             AutoScalingGroupName="spot-asg")
 
 
 class RegisterTests(unittest.TestCase):
@@ -34,11 +47,14 @@ class RegisterTests(unittest.TestCase):
         return op
 
     def aws(self, groups=None, role=True):
-        groups = groups if groups is not None else [{"Tags": TAGS, "MaxSize": 4, "DesiredCapacity": 3}]
+        groups = groups if groups is not None else [group()]
 
         def call(*args, payload=None):
             if args[:2] == ("eks", "describe-cluster"):
                 return {"cluster": CLUSTER}
+            if args[:2] == ("eks", "describe-nodegroup"):
+                return {"nodegroup": {"clusterName": "ureka-eks", "nodegroupName": "ureka-eks-general",
+                                      "status": "ACTIVE", "resources": {"autoScalingGroups": [{"name": "general-asg"}]}}}
             if args[:2] == ("iam", "get-role"):
                 if not role:
                     raise module.SafeError("no role")
@@ -62,7 +78,29 @@ class RegisterTests(unittest.TestCase):
     def test_git_file_has_no_account_id(self):
         self.assertEqual(module.APP.read_text().count(module.PLACEHOLDER), 1)
 
-    def test_tagged_groups_needs_both_tags(self):
+    def test_manifest_discovery_and_scale_up_only_match_registration(self):
+        values = json.loads(subprocess.check_output(
+            ["yq", "-o=json", ".spec.source.helm.valuesObject", str(module.APP)], text=True))
+        self.assertEqual(values["autoDiscovery"]["clusterName"], "ureka-eks")
+        self.assertEqual(set(values["autoDiscovery"]["tags"]), {
+            f"{tag['Key']}={tag['Value']}" for tag in TAGS})
+        self.assertIs(values["extraArgs"]["scale-down-enabled"], False)
+        self.assertIs(values["extraArgs"]["skip-nodes-with-system-pods"], True)
+        self.assertEqual(values["rbac"]["serviceAccount"]["name"], "cluster-autoscaler")
+
+    def test_nodegroup_identity_and_active_status_required(self):
+        for overrides in ({"clusterName": "other"}, {"nodegroupName": "ureka-eks-loadtest"},
+                          {"status": "UPDATING"}, {"resources": {"autoScalingGroups": []}}):
+            original = self.aws()
+            def aws(*args, **kwargs):
+                result = original(*args, **kwargs)
+                if args[:2] == ("eks", "describe-nodegroup"):
+                    result["nodegroup"].update(overrides)
+                return result
+            with self.subTest(overrides=overrides), self.assertRaises(module.SafeError):
+                self.operator(aws=aws).preflight()
+
+    def test_tagged_groups_needs_all_exact_tags(self):
         only_enabled = {"Tags": [TAGS[0]]}
         self.assertEqual(module.tagged_groups([only_enabled], "ureka-eks"), [])
         other_cluster = {"Tags": [TAGS[0], {"Key": "k8s.io/cluster-autoscaler/other", "Value": "owned"}]}
@@ -72,24 +110,46 @@ class RegisterTests(unittest.TestCase):
     def test_missing_role_stops_before_kubectl(self):
         op = self.operator(aws=self.aws(role=False))
         with patch.object(module.subprocess, "run") as run:
-            with self.assertRaises(module.SafeError):
+            with self.assertRaisesRegex(module.SafeError, "역할 조회 실패"):
                 op.execute()
             run.assert_not_called()
 
     def test_no_tagged_group_or_two_groups_stop(self):
-        for groups in ([], [{"Tags": TAGS, "MaxSize": 4, "DesiredCapacity": 3}] * 2):
+        for groups in ([], [group(), group()], [SPOT], [group(AutoScalingGroupName="wrong-asg")]):
             op = self.operator(aws=self.aws(groups=groups))
             with patch.object(module.subprocess, "run") as run:
                 with self.assertRaises(module.SafeError):
                     op.execute()
                 run.assert_not_called()
 
-    def test_max_equal_to_desired_stops(self):
-        op = self.operator(aws=self.aws(groups=[{"Tags": TAGS, "MaxSize": 3, "DesiredCapacity": 3}]))
-        with patch.object(module.subprocess, "run") as run:
-            with self.assertRaises(module.SafeError):
-                op.execute()
-            run.assert_not_called()
+    def test_general_and_spot_coexist(self):
+        op = self.operator(aws=self.aws(groups=[group(), SPOT]))
+        self.assertIn(ACCOUNT, op.preflight())
+
+    def test_wrong_tag_values_stop(self):
+        for n in range(len(TAGS)):
+            bad = [{**t, "Value": "wrong"} if i == n else t for i, t in enumerate(TAGS)]
+            with self.subTest(tag=n), self.assertRaises(module.SafeError):
+                self.operator(aws=self.aws(groups=[group(bad)])).preflight()
+
+    def test_max_equal_to_desired_warns_and_allows_registration(self):
+        op = self.operator(aws=self.aws(groups=[group(DesiredCapacity=4)]))
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertIn(ACCOUNT, op.preflight())
+        self.assertIn("추가 증설 여유가 없습니다", out.getvalue())
+
+    def test_invalid_sizes_stop(self):
+        for sizes in ({"MaxSize": 3}, {"DesiredCapacity": 5}, {"DesiredCapacity": 1},
+                      {"MinSize": 1}, {"DesiredCapacity": None}):
+            with self.subTest(sizes=sizes), self.assertRaises(module.SafeError):
+                self.operator(aws=self.aws(groups=[group(**sizes)])).preflight()
+
+    def test_wrong_cluster_rejected_before_access(self):
+        op = self.operator()
+        op.args.cluster_name = "other"
+        with self.assertRaises(module.SafeError):
+            op.preflight()
+        op.identity.assert_not_called()
 
     def test_apply_requires_confirmation(self):
         op = self.operator(action="apply")
