@@ -1,0 +1,510 @@
+rule_files:
+  - ../../charts/ureka-observability/files/dev-availability-rules.yml
+evaluation_interval: 10s
+tests:
+  # 정상 서비스/HPA·카나리 새 Pod가 준비되지 않아도 기존 Ready Pod가 있다.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="redis-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-new-pod",uid="ureka-content-new-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-new"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-new-pod",uid="ureka-content-new-pod-uid",condition="true"}'
+        values: '0x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-new-pod",uid="ureka-auth-new-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-new"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-new-pod",uid="ureka-auth-new-pod-uid",condition="true"}'
+        values: '0x7 1x16'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 120s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 240s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+  # F1: 단일 content Pod 삭제 후 40초 동안 관측상 Ready 0. 새 Pod 복구 뒤에도 1분간 firing 유지.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="redis-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x6 stale _x16'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x6 stale _x16'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-new-pod",uid="ureka-content-new-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-new"}'
+        values: '_x6 1x17'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-new-pod",uid="ureka-content-new-pod-uid",condition="true"}'
+        values: '_x6 0x3 1x13'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 70s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 80s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 100s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 110s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 160s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 180s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+  # F1 2개 중 1개 삭제: 나머지 Ready 유지.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="redis-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-second-pod",uid="ureka-content-second-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-second"}'
+        values: '1x6 stale _x16'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-second-pod",uid="ureka-content-second-pod-uid",condition="true"}'
+        values: '1x6 stale _x16'
+    alert_rule_test:
+      - eval_time: 80s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 120s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+  # F2: Redis 삭제 중 Ready 지표가 1이어도 terminating Pod는 제외.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="redis-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_deletion_timestamp{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid"}'
+        values: '_x6 70x4 stale _x11'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 70s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 80s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: redis, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 120s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: redis, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 190s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+  # F4: 정상 recommend를 replicas 0으로 축소 / Pod 없음. prod recommend는 dev 결손을 숨기지 않는다.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="redis-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x6 stale _x16'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x6 stale _x16'
+      - series: 'kube_deployment_spec_replicas{namespace="dev",deployment="ureka-recommend"}'
+        values: '1x6 0x17'
+      - series: 'kube_deployment_status_replicas_available{namespace="dev",deployment="ureka-recommend"}'
+        values: '1x6 0x17'
+      - series: 'kube_pod_owner{namespace="prod",pod="ureka-recommend-prod-pod",uid="ureka-recommend-prod-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-prod"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="prod",pod="ureka-recommend-prod-pod",uid="ureka-recommend-prod-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-job-pod",uid="ureka-recommend-job-pod-uid",owner_kind="Job",owner_is_controller="true",owner_name="ureka-recommend-job"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-job-pod",uid="ureka-recommend-job-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-candidate-extra-pod",uid="ureka-recommend-candidate-extra-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-candidate-extra"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-candidate-extra-pod",uid="ureka-recommend-candidate-extra-pod-uid",condition="true"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 70s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 80s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-recommend, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 240s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-recommend, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+  # KSM 수집 실패 동안 전체 중단으로 오판하지 않음. 1분 연속 수집 정상화 이후 감지.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x3 0x6 1x13'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 100s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 140s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 170s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: redis, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+  # KSM up 시계열 자체가 사라져도 전체 중단으로 오판하지 않음.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x3 stale _x19'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 120s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 240s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+  # 동시 장애: content Pod는 존재하지만 Ready 0, recommend는 replicas 0. 두 서비스 각각 firing.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '0x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="redis-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_deployment_spec_replicas{namespace="dev",deployment="ureka-recommend"}'
+        values: '0x24'
+      - series: 'kube_deployment_status_replicas_available{namespace="dev",deployment="ureka-recommend"}'
+        values: '0x24'
+      - series: 'kube_pod_owner{namespace="prod",pod="ureka-recommend-prod-pod",uid="ureka-recommend-prod-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-prod"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="prod",pod="ureka-recommend-prod-pod",uid="ureka-recommend-prod-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-job-pod",uid="ureka-recommend-job-pod-uid",owner_kind="Job",owner_is_controller="true",owner_name="ureka-recommend-job"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-job-pod",uid="ureka-recommend-job-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-candidate-extra-pod",uid="ureka-recommend-candidate-extra-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-candidate-extra"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-candidate-extra-pod",uid="ureka-recommend-candidate-extra-pod-uid",condition="true"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 60s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+          - exp_labels: {namespace: dev, service: ureka-recommend, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 240s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+          - exp_labels: {namespace: dev, service: ureka-recommend, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'

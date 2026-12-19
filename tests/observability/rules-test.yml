@@ -289,3 +289,46 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: '최근 15분 AI 호출 실패율이 30% 초과 (호출 5건 이상일 때만)'
+  # discarded가 많은 경우 실패율을 희석하지 않는다 (chat 복제본 max, recommend 파드별 sum 유지).
+  - interval: 1m
+    input_series:
+      - series: 'ohp_llm_calls_total{job="ureka-chat",stage="answer",outcome="failure",instance="a"}'
+        values: '0+1x20'
+      - series: 'ohp_llm_calls_total{job="ureka-chat",stage="answer",outcome="failure",instance="b"}'
+        values: '0+1x20'
+      - series: 'ohp_llm_calls_total{job="ureka-recommend",stage="interpret",outcome="success",instance="a"}'
+        values: '0+1x20'
+      - series: 'ohp_llm_calls_total{job="ureka-recommend",stage="interpret",outcome="success",instance="b"}'
+        values: '0+1x20'
+      - series: 'ohp_llm_calls_total{job="ureka-chat",stage="answer",outcome="discarded",instance="a"}'
+        values: '0+20x20'
+      - series: 'ohp_llm_calls_total{job="ureka-recommend",stage="subject_check",outcome="discarded",instance="a"}'
+        values: '0+20x20'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: '최근 15분 AI 호출 실패율이 30% 초과 (호출 5건 이상일 때만)'
+  # 완료 호출 3건, discarded 4건: 최소 5건을 채우지 못하므로 실패율이 높아도 알림 없음.
+  - interval: 1m
+    input_series:
+      - series: 'ohp_llm_calls_total{job="ureka-chat",stage="answer",outcome="failure",instance="a"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3 3 3 3 3'
+      - series: 'ohp_llm_calls_total{job="ureka-chat",stage="answer",outcome="discarded",instance="a"}'
+        values: '0 1 2 4 4 4 4 4 4 4 4 4 4 4 4'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ohp_llm_calls_total{job="ureka-recommend",stage="subject_check",outcome="failure",instance="a"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3 3 3 3 3'
+      - series: 'ohp_llm_calls_total{job="ureka-recommend",stage="subject_check",outcome="discarded",instance="a"}'
+        values: '0 1 2 4 4 4 4 4 4 4 4 4 4 4 4'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: LlmCallFailureRateHigh
+        exp_alerts: []
