@@ -307,17 +307,39 @@ prod auth는 `TURNSTILE_ENABLED=true`이고 비밀키(`ureka-auth-turnstile`의 
 
 ## 구글 로그인 켜기와 끄기 (prod auth, AUTH-004)
 
-원격 비밀 `ureka/eks/prod/sso-google`(JSON 속성 `SSO_GOOGLE_CLIENT_ID`, `SSO_GOOGLE_CLIENT_SECRET`) → Secret `ureka-auth-sso-google` → auth 환경 변수. prod만 연결한다. 키는 **선택 참조**라서 없으면 Pod는 뜨고 구글 로그인만 꺼진다.
+원격 비밀 `ureka/eks/prod/sso-google`(JSON 속성 `SSO_GOOGLE_CLIENT_ID`, `SSO_GOOGLE_CLIENT_SECRET`) → Secret `ureka-auth-sso-google` → auth 환경 변수. prod만 연결한다. 키는 선택 참조라서 없어도 Pod는 뜬다.
 
-켜는 순서:
+키가 있어도 `SSO_GOOGLE_ENABLED`가 `"true"`가 아니면 구글 로그인은 꺼져 있다. 기본은 `"false"`다.
+
+### 켜는 순서
 
 1. 구글 콘솔에서 운영용 클라이언트를 만든다. 승인된 리디렉션 URI는 `https://ureka.magonjal.com/api/auth/v1/sso/google/callback`이다.
 2. 나온 값 2개를 Secrets Manager의 `ureka/eks/prod/sso-google`에 바로 넣는다. 암호화 키는 기본(`aws/secretsmanager`)으로 둔다.
 3. prod 비밀 앱을 수동 Sync하고 `ureka-auth-sso-google`이 SecretSynced인지 본다. 원격 비밀이 없으면 이 ExternalSecret만 오류가 된다.
-4. 소셜 로그인이 들어간 auth 이미지로 바꾸고 prod auth를 수동 Sync한다. 카나리를 확인한 뒤 승격한다.
-5. 승격이 끝난 뒤 구글 버튼이 있는 프론트를 배포한다. 카나리 중에는 이전 Pod에 소셜 로그인 경로가 없다.
+4. 스위치가 꺼진 채로, 소셜 로그인이 들어간 auth 이미지로 바꿔 prod auth를 수동 Sync한다. 카나리를 확인하고 **100% 승격한다.**
+5. 이전 이미지의 Pod가 하나도 없는지 확인한다.
+6. `environments/eks/prod/ureka-auth.yaml`의 `SSO_GOOGLE_ENABLED`를 `"true"`로 바꾸는 PR을 병합하고 Sync, 승격한다. 이때의 카나리는 양쪽이 같은 이미지라 소셜 계정이 생겨도 일반 로그인이 깨지지 않는다.
+7. 구글 버튼이 있는 프론트를 배포한다.
 
-끄기: 프론트에서 버튼을 빼고, `environments/eks/prod/secrets.yaml`의 `enabledBundles`에서 `sso-google`을 뺀다. prod 비밀 앱은 prune이 꺼져 있어서 ExternalSecret `ureka-auth-sso-google`을 직접 지워야 한다(Secret도 같이 지워진다). 그다음 auth Pod를 교체해야 실제로 꺼진다. 키를 바꿀 때도 ESO 동기화 뒤 auth Pod를 교체한다.
+4번의 카나리 중에 켜면 안 되는 이유: 이전 이미지는 이메일 하나에 계정이 하나라고 보고 조회한다. 같은 이메일의 일반 계정과 소셜 계정이 함께 있으면 이전 Pod로 간 이메일 로그인, 아이디 찾기, 비밀번호 재설정이 오류가 난다.
+
+### 긴급 차단
+
+`SSO_GOOGLE_ENABLED`를 `"false"`로 되돌리고 Sync, **100% 승격한다.** 카나리 50%에서는 아직 절반의 Pod가 켜져 있다. 새 로그인과 가입 완료가 막히고 일반 로그인은 그대로다. 이미 로그인한 소셜 회원의 토큰은 끊지 않는다. 프론트 버튼도 빼는 이미지로 배포한다.
+
+### 이미지 되돌리기
+
+소셜 계정이 하나라도 있으면 **소셜 로그인이 들어간 이미지로만** 되돌린다. 확인은 auth DB에서 한다(값 없이 개수만).
+
+```sql
+SELECT count(*) FROM auth.accounts WHERE provider <> 'LOCAL';
+```
+
+0이면 이전 이미지로 되돌려도 된다. 0이 아니면 스위치를 끄고, 소셜 로그인이 들어간 다른 이미지나 고친 이미지를 올린다.
+
+### 키 바꾸기
+
+ESO 동기화 뒤 auth Pod를 교체해야 새 키를 쓴다.
 
 ## 로컬 검증 (AWS·클러스터 불필요)
 
