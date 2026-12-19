@@ -331,11 +331,11 @@ prod auth는 `TURNSTILE_ENABLED=true`이고 비밀키(`ureka-auth-turnstile`의 
 
 소셜 로그인이 없던 auth 이미지로 되돌려도 되는지는 **스위치를 끄고, 진행 중인 요청이 끝난 뒤에** 소셜 계정 수를 세어 정한다. 켜진 Pod가 남은 채로 세면, 0개를 확인한 직후에 소셜 계정이 생길 수 있다.
 
-1. `SSO_GOOGLE_ENABLED`를 `"false"`로 바꾸는 PR을 병합하고 Sync, **100% 승격한다.** 네이버를 켰으면 `SSO_NAVER_ENABLED`도 함께 끈다.
+1. `SSO_GOOGLE_ENABLED`를 `"false"`로 바꾸는 PR을 병합하고 Sync, **100% 승격한다.**
 2. 켜진 Pod가 하나도 없는지 확인한다. 모든 줄의 스위치가 `false`이고 `terminating=` 뒤가 비어 있어야 한다.
 
    ```sh
-   kubectl -n prod get pods -l app.kubernetes.io/name=ureka-auth -o go-template='{{range .items}}{{.metadata.name}}{{range .spec.containers}}{{range .env}}{{if or (eq .name "SSO_GOOGLE_ENABLED") (eq .name "SSO_NAVER_ENABLED")}} {{.name}}={{.value}}{{end}}{{end}}{{end}} terminating={{with .metadata.deletionTimestamp}}{{.}}{{end}}{{"\n"}}{{end}}'
+   kubectl -n prod get pods -l app.kubernetes.io/name=ureka-auth -o go-template='{{range .items}}{{.metadata.name}}{{range .spec.containers}}{{range .env}}{{if eq .name "SSO_GOOGLE_ENABLED"}} {{.name}}={{.value}}{{end}}{{end}}{{end}} terminating={{with .metadata.deletionTimestamp}}{{.}}{{end}}{{"\n"}}{{end}}'
    ```
 
    종료 중인 Pod는 받아 둔 요청을 마저 처리한다. 그래서 목록에서 사라질 때까지 기다린다.
