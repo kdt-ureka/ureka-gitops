@@ -319,23 +319,58 @@ prod auth는 `TURNSTILE_ENABLED=true`이고 비밀키(`ureka-auth-turnstile`의 
 4. 스위치가 꺼진 채로, 소셜 로그인이 들어간 auth 이미지로 바꿔 prod auth를 수동 Sync한다. 카나리를 확인하고 **100% 승격한다.**
 5. 이전 이미지의 Pod가 하나도 없는지 확인한다.
 6. `environments/eks/prod/ureka-auth.yaml`의 `SSO_GOOGLE_ENABLED`를 `"true"`로 바꾸는 PR을 병합하고 Sync, 승격한다. 이때의 카나리는 양쪽이 같은 이미지라 소셜 계정이 생겨도 일반 로그인이 깨지지 않는다.
-7. 구글 버튼이 있는 프론트를 배포한다.
+7. 구글 버튼이 있는 프론트를 배포한다. 이미지는 아래 "구글 버튼이 있는 프론트 이미지"의 순서로 만들고 DEV에서 먼저 확인한다.
 
 4번의 카나리 중에 켜면 안 되는 이유: 이전 이미지는 이메일 하나에 계정이 하나라고 보고 조회한다. 같은 이메일의 일반 계정과 소셜 계정이 함께 있으면 이전 Pod로 간 이메일 로그인, 아이디 찾기, 비밀번호 재설정이 오류가 난다.
 
 ### 긴급 차단
 
-`SSO_GOOGLE_ENABLED`를 `"false"`로 되돌리고 Sync, **100% 승격한다.** 카나리 50%에서는 아직 절반의 Pod가 켜져 있다. 새 로그인과 가입 완료가 막히고 일반 로그인은 그대로다. 이미 로그인한 소셜 회원의 토큰은 끊지 않는다. 프론트 버튼도 빼는 이미지로 배포한다.
+`SSO_GOOGLE_ENABLED`를 `"false"`로 되돌리고 Sync, **100% 승격한다.** 카나리 50%에서는 아직 절반의 Pod가 켜져 있다. 새 로그인과 가입 완료가 막히고 일반 로그인은 그대로다. 이미 로그인한 소셜 회원의 토큰은 끊지 않는다. 프론트도 버튼이 없는 이전 이미지의 tag·digest로 되돌린다. 그 전까지는 버튼을 누르면 지금은 쓸 수 없다는 안내가 나온다.
 
 ### 이미지 되돌리기
 
-소셜 계정이 하나라도 있으면 **소셜 로그인이 들어간 이미지로만** 되돌린다. 확인은 auth DB에서 한다(값 없이 개수만).
+소셜 로그인이 없던 auth 이미지로 되돌려도 되는지는 **스위치를 끄고, 진행 중인 요청이 끝난 뒤에** 소셜 계정 수를 세어 정한다. 켜진 Pod가 남은 채로 세면, 0개를 확인한 직후에 소셜 계정이 생길 수 있다.
 
-```sql
-SELECT count(*) FROM auth.accounts WHERE provider <> 'LOCAL';
-```
+1. `SSO_GOOGLE_ENABLED`를 `"false"`로 바꾸는 PR을 병합하고 Sync, **100% 승격한다.** 네이버를 켰으면 `SSO_NAVER_ENABLED`도 함께 끈다.
+2. 켜진 Pod가 하나도 없는지 확인한다. 모든 줄의 스위치가 `false`이고 `terminating=` 뒤가 비어 있어야 한다.
 
-0이면 이전 이미지로 되돌려도 된다. 0이 아니면 스위치를 끄고, 소셜 로그인이 들어간 다른 이미지나 고친 이미지를 올린다.
+   ```sh
+   kubectl -n prod get pods -l app.kubernetes.io/name=ureka-auth -o go-template='{{range .items}}{{.metadata.name}}{{range .spec.containers}}{{range .env}}{{if or (eq .name "SSO_GOOGLE_ENABLED") (eq .name "SSO_NAVER_ENABLED")}} {{.name}}={{.value}}{{end}}{{end}}{{end}} terminating={{with .metadata.deletionTimestamp}}{{.}}{{end}}{{"\n"}}{{end}}'
+   ```
+
+   종료 중인 Pod는 받아 둔 요청을 마저 처리한다. 그래서 목록에서 사라질 때까지 기다린다.
+3. 그다음 auth DB에서 소셜 계정 수를 센다(값 없이 개수만). 가입을 끝내지 않은 계정도 포함된다.
+
+   ```sql
+   SELECT count(*) FROM auth.accounts WHERE provider <> 'LOCAL';
+   ```
+
+4. 결과에 따라 정한다.
+
+   | 소셜 계정 수 | 할 일 |
+   |---|---|
+   | 0 | 소셜 로그인이 없던 이미지로 되돌려도 된다. DB 변경(V10)은 그대로 둔다. 되돌리는 동안 스위치를 켜지 않는다 |
+   | 1 이상 | 되돌리지 않는다. 스위치를 끈 채로 두고, 소셜 로그인이 들어간 다른 이미지나 고친 이미지를 올린다. 0으로 만들려고 계정을 지우지 않는다 |
+
+DEV에서는 EC2 dev와 EKS dev가 같은 auth DB를 쓴다. **두 곳의 auth Pod를 모두** 확인한다. 켤 때도 두 곳이 모두 소셜 로그인이 들어간 이미지여야 한다.
+
+### 구글 버튼이 있는 프론트 이미지
+
+버튼은 이미지를 빌드할 때 정해진다. ureka-frontend 저장소 변수 `VITE_SOCIAL_PROVIDERS`가 `google`일 때 만든 이미지에만 구글 버튼이 있다. 이미 만든 이미지는 변수를 바꿔도 그대로다.
+
+1. DEV의 auth에서 구글 로그인을 먼저 켠다. 꺼져 있으면 버튼이 있어도 로그인되지 않는다.
+2. GitHub의 ureka-frontend → Settings → Secrets and variables → Actions → Variables에서 `VITE_SOCIAL_PROVIDERS`를 `google`로 저장한다.
+3. 프론트 코드가 바뀌는 PR을 main에 병합한다. main의 CI가 이미지를 만들어 ECR에 올린다.
+   - 문서만 바꾼 PR은 CI가 돌지 않는다.
+   - CI를 수동으로 실행하면 빌드와 검사만 하고 ECR에 올리지 않는다.
+   - 이미 올린 커밋의 CI를 다시 돌리지 않는다. ECR은 같은 태그를 덮어쓸 수 없다.
+4. 그 CI 실행의 요약에서 `VITE_SOCIAL_PROVIDERS`가 `google`인지 보고, "Published image"의 **tag와 digest**를 적어 둔다. 같은 값이 artifact `image-ref.json`에도 있다.
+5. DEV의 `ureka-frontend.yaml`을 그 tag·digest로 바꾸는 PR을 병합하고 배포한다.
+6. DEV에서 실제로 확인한다: 구글 가입, 재로그인, 구글 화면에서 취소, 소셜 탈퇴, 기존 이메일 로그인.
+7. prod auth의 구글 로그인이 100% 켜졌는지 확인한다(위 "켜는 순서" 6번).
+8. `environments/eks/prod/ureka-frontend.yaml`을 **5번과 같은 tag·digest로** 바꾸는 PR을 병합하고 Sync한다. 다시 빌드하지 않는다. DEV에서 확인한 이미지와 prod에 올린 이미지가 같다는 것은 digest로 확인한다.
+
+2번 뒤에 만든 프론트 이미지에는 모두 구글 버튼이 있다. 다른 이유로 프론트를 먼저 prod에 배포해야 하면 변수를 비우고 새 이미지를 만든다.
 
 ### 키 바꾸기
 
