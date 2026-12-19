@@ -8,9 +8,9 @@
 - 기대 서비스 9개: ureka-auth, ureka-content, ureka-chat, ureka-chat-worker, ureka-recommend, ureka-frontend, ureka-ops, ureka-agent, redis. auth/content는 Rollout, 나머지는 Deployment; Redis는 data Kustomize로 배포한다. 메일 시험 도구 Mailpit와 외부 RDS는 이 규칙 대상이 아니다.
 - ReplicaSet의 controlling owner 이름(워크로드 이름 + 단일 해시 접미사), dev namespace, Pod UID를 이용하여 Ready Pod를 집계한다. Job, prod Pod 및 삭제 시각이 설정된 Pod는 제외한다. 새 서비스 추가/이름 변경/계획적 비활성화 시 기대 서비스 목록과 테스트도 갱신한다. worker는 현재 readinessProbe가 없어 컨테이너 준비 상태만 뜻하며 큐 처리 성공이나 장애를 직접 확인하지 못한다.
 - 기대 서비스의 집계 시계열이 없으면 Ready 0으로 본다. spec replicas가 0인 상태나 Pod 자체가 없는 상태도 감지한다. 실제 엔드포인트 연결, HTTP 응답, Redis 데이터 보존 여부까지 판정하지 않는다.
-- KSM의 기존 리소스·RBAC에 변경이 없다. 해당 KSM job만 10초 수집, 신규 그룹만 10초 평가, 10초 지속 시 firing. 수집 마지막 시각이 20초 미만이고 최근 1분에 정상 샘플 6개 이상, 실패 샘플이 없는 경우에만 새로 판정한다. 초기 약 1분과 KSM 장애 후 약 1분은 신규 판정 불가이며 기존 ScrapeTargetDown을 유지한다. KSM이 200을 반환하면서 Kubernetes watch가 지연되는 경우까지 판별하지 못한다.
+- KSM의 기존 리소스·RBAC에 변경이 없다. 해당 KSM job만 10초 수집, 신규 그룹만 10초 평가, 10초 지속 시 firing. 수집 마지막 시각이 20초 미만이고 최근 1분에 정상 샘플 5개 이상, 실패 샘플이 없는 경우에만 새로 판정한다. 10초 수집에서 한 번의 샘플 지연을 허용한다. 처음에는 정상 샘플 5개가 모여야 하며(이론상 최소 40초), 실패 샘플은 1분 창에서 빠져야 한다. 그전에는 신규 판정 불가이며 기존 ScrapeTargetDown을 유지한다. KSM이 200을 반환하면서 Kubernetes watch가 지연되는 경우까지 판별하지 못한다.
 - 기존 전역 수집/평가 30초, 기존 알림 임계치, Alertmanager 일반/critical 라우팅은 유지한다. 신규 알림은 서비스별 그룹, group_wait 0초, group_interval 30초, repeat_interval 1시간. 1분 keep_firing_for는 짧은 장애의 발송 누락을 줄이기 위한 설정이며 복구 알림을 약 1분 이상 지연시키고 그 안의 재장애는 같은 알림으로 합쳐질 수 있다. 장기 장애는 기존 Deployment/Rollout 중단 알림도 올 수 있다(중복 가능, 기존 규칙을 약화하지 않는다).
-- 상태가 즉시 KSM에 반영된다면 최대 수집 약 10초 + 평가 약 10초 + for 10초로 약 30초 이내 firing을 목표로 한다. 실제 Discord 도착 시간은 API watch, scrape, 전송 지연에 따라 달라진다. 42초 장애를 항상 감지/전달한다는 보장은 없다.
+- KSM에 즉시 상태가 반영되고 수집·평가가 지연되지 않는다면 수집 약 10초 + 평가 약 10초 + for 10초로 약 30초 이내 firing이 이론상 가능하다. 운영상 샘플 지연·평가 정렬 등을 고려해 40초 이상 걸릴 수 있다고 가정한다. 오프라인 F1/F2의 firing 시각 차이는 입력 Ready 0 시각 차이(70초/60초)이며 동일 평가 시점의 원시 집계와 recording rule 결과는 일치했다. 실제 Discord 도착 시간은 API watch, scrape, 전송 지연에 따라 달라진다. 42초 장애를 항상 감지/전달한다는 보장은 없다.
 - 기존 LlmCallFailureRateHigh는 discarded를 분모와 최소 호출 수 모두에서 제외한다. chat의 공유 DB 카운터 max 및 recommend의 Pod별 sum과 나머지 기준은 그대로다.
 
 ## 기동·종료 / 정상 배포
@@ -26,14 +26,14 @@ CI와 동일하게 Prometheus 3.16.0 promtool, Alertmanager 0.28.1 amtool, Helm,
 ```bash
 PROMTOOL=/path/to/promtool AMTOOL=/path/to/amtool bash scripts/check-observability.sh
 ```
-기존 규칙 시험과 신규 `tests/observability/dev-availability-test.yml` 모두 실행한다. 신규는 10초 간격으로 40초 관측 중단, 복구·hold, 일부 Pod 장애/HPA, Redis terminating, recommend 0, prod/Job/다른 이름 제외, KSM 수집 장애·회복, 동시 장애를 확인한다. 실측 42초를 10초 샘플로 근사한 시험이며 전달 시간 자체는 실제 시험 대상이다.
+기존 규칙 시험과 신규 `tests/observability/dev-availability-test.yml` 모두 실행한다. 신규는 10초 간격으로 30초/40초 관측 중단, KSM 샘플 1회 지연, 복구·hold, 일부 Pod 장애/HPA, Redis terminating, recommend 0, prod/Job/다른 이름 제외, KSM 수집 장애·회복, 동시 장애를 확인한다. 실측 42초를 10초 샘플로 근사한 시험이며 전달 시간 자체는 실제 시험 대상이다.
 
 ## 실제 재시험 — EKS dev 한정
 
 ### 사전 조건
 - 별도 승인, dev 시험 시간 확보 및 팀 공지, 배포/자동 증설/다른 장애 시험과 겹치지 않도록 조정. prod와 EKS 종료 작업 중에는 금지.
 - GitOps 설정·실제 dev 워크로드 이름, HPA 및 기존 replicas, root/자식 앱 자동 동기화 상태를 기록한다. 임의의 영구 변경을 하지 않는다.
-- 관측 앱 Sync 후 Prometheus Targets에서 kube-state-metrics up=1, 10초 수집, 신규 그룹 10초 확인. 아래 PromQL에서 각 서비스가 1 이상인지 확인한다:
+- 관측 앱 Sync 후 Prometheus Targets에서 kube-state-metrics up=1, 10초 수집, 신규 그룹 10초 확인. KSM 수집 샘플 수가 기존 대비 약 3배이므로 Prometheus TSDB 크기·디스크 사용량·보존 기간(3일/2GB 제한) 및 Prometheus/KSM 자원을 관측한다. 아래 PromQL에서 각 서비스가 1 이상인지 확인한다:
   - `ureka:dev_ready_pods:count`
   - `kube_pod_owner{namespace="dev",owner_kind="ReplicaSet",owner_is_controller="true"}`
   - `up{job="kube-state-metrics"}`

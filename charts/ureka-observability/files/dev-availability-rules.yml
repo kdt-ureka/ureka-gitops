@@ -16,7 +16,8 @@ groups:
           )
       - alert: DevServiceUnavailable
         # 감시 대상은 고정 목록이다. Pod/ReplicaSet 자체가 사라지거나 spec.replicas=0이어도 감지한다.
-        # KSM 장애/초기 수집 중을 전체 서비스 장애로 오인하지 않도록 1분간 연속 정상 수집 후에만 판단한다.
+        # KSM 장애/초기 수집 중을 전체 서비스 장애로 오인하지 않도록 최근 1분에 실패 없이 정상 샘플 5개 이상, 마지막 샘플 20초 미만일 때만 판단한다.
+        # 10초 scrape에서 샘플 하나가 늦어져도 pending이 불필요하게 초기화되지 않도록 허용한다.
         expr: |
           (
             absent(ureka:dev_ready_pods:count{service="ureka-auth"})
@@ -32,7 +33,7 @@ groups:
           and on() (up{job="kube-state-metrics"} == 1)
           and on() (time() - timestamp(up{job="kube-state-metrics"}) < 20)
           and on() (min_over_time(up{job="kube-state-metrics"}[1m]) == 1)
-          and on() (count_over_time(up{job="kube-state-metrics"}[1m]) >= 6)
+          and on() (count_over_time(up{job="kube-state-metrics"}[1m]) >= 5)
         for: 10s
         keep_firing_for: 1m
         labels: {namespace: dev, severity: critical}

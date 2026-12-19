@@ -61,7 +61,8 @@ tests:
       - eval_time: 240s
         alertname: DevServiceUnavailable
         exp_alerts: []
-  # F1: 단일 content Pod 삭제 후 40초 동안 관측상 Ready 0. 새 Pod 복구 뒤에도 1분간 firing 유지.
+  # F1: 단일 content Pod 삭제: 70초 old stale, 100초 새 Ready (관측상 30초 중단).
+  # 70초 pending -> 80초 firing, 100초 복구 후 keep_firing_for 1분이 끝나는 160초 resolved.
   - interval: 10s
     input_series:
       - series: 'up{job="kube-state-metrics",instance="ksm"}'
@@ -131,15 +132,142 @@ tests:
           - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
             exp_annotations:
               summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 150s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 160s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'sum(ureka:dev_ready_pods:count{service="ureka-content"}) or vector(0)'
+        eval_time: 60s
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'sum(ureka:dev_ready_pods:count{service="ureka-content"}) or vector(0)'
+        eval_time: 70s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: 'sum(ureka:dev_ready_pods:count{service="ureka-content"}) or vector(0)'
+        eval_time: 90s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: 'sum(ureka:dev_ready_pods:count{service="ureka-content"}) or vector(0)'
+        eval_time: 100s
+        exp_samples:
+          - labels: '{}'
+            value: 1
+  # F1 + KSM 1회 샘플 지연: 70초 up 샘플 생략(직전 60초 정상), 80초 정상 수집.
+  # Ready 0은 70~100초(40초 관측 중단), pending이 끊기지 않고 80초 firing, 110초 복구 후 170초 resolved.
+  - interval: 10s
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="ksm"}'
+        values: '1x6 _ 1x16'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-auth-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-auth-old-pod",uid="ureka-auth-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-old-pod",uid="ureka-chat-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-chat-worker-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-chat-worker-old-pod",uid="ureka-chat-worker-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-recommend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-recommend-old-pod",uid="ureka-recommend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-frontend-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-frontend-old-pod",uid="ureka-frontend-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-ops-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-ops-old-pod",uid="ureka-ops-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-agent-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-agent-old-pod",uid="ureka-agent-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="redis-old"}'
+        values: '1x24'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="redis-old-pod",uid="redis-old-pod-uid",condition="true"}'
+        values: '1x24'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-old"}'
+        values: '1x6 stale _x16'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-old-pod",uid="ureka-content-old-pod-uid",condition="true"}'
+        values: '1x6 stale _x16'
+      - series: 'kube_pod_owner{namespace="dev",pod="ureka-content-new-pod",uid="ureka-content-new-pod-uid",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="ureka-content-new"}'
+        values: '_x6 1x17'
+      - series: 'kube_pod_status_ready{namespace="dev",pod="ureka-content-new-pod",uid="ureka-content-new-pod-uid",condition="true"}'
+        values: '_x6 0x4 1x12'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 70s
+        alertname: DevServiceUnavailable
+        exp_alerts: []
+      - eval_time: 80s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 100s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 110s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
       - eval_time: 160s
         alertname: DevServiceUnavailable
         exp_alerts:
           - exp_labels: {namespace: dev, service: ureka-content, severity: critical}
             exp_annotations:
               summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
-      - eval_time: 180s
+      - eval_time: 170s
         alertname: DevServiceUnavailable
         exp_alerts: []
+    promql_expr_test:
+      - expr: 'sum(ureka:dev_ready_pods:count{service="ureka-content"}) or vector(0)'
+        eval_time: 70s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: 'sum(ureka:dev_ready_pods:count{service="ureka-content"}) or vector(0)'
+        eval_time: 100s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: 'sum(ureka:dev_ready_pods:count{service="ureka-content"}) or vector(0)'
+        eval_time: 110s
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'sum(count_over_time(up{job="kube-state-metrics"}[1m]))'
+        eval_time: 70s
+        exp_samples:
+          - labels: '{}'
+            value: 5
+      - expr: 'sum(count_over_time(up{job="kube-state-metrics"}[1m]))'
+        eval_time: 80s
+        exp_samples:
+          - labels: '{}'
+            value: 5
   # F1 2개 중 1개 삭제: 나머지 Ready 유지.
   - interval: 10s
     input_series:
@@ -192,7 +320,8 @@ tests:
       - eval_time: 120s
         alertname: DevServiceUnavailable
         exp_alerts: []
-  # F2: Redis 삭제 중 Ready 지표가 1이어도 terminating Pod는 제외.
+  # F2: Redis terminating: _x6은 0~50초 결측, 삭제 timestamp는 60초부터 존재.
+  # 60초 pending -> 70초 firing, 110초 삭제 지표 stale 후 keep_firing_for 종료 시점 170초 resolved.
   - interval: 10s
     input_series:
       - series: 'up{job="kube-state-metrics",instance="ksm"}'
@@ -241,9 +370,6 @@ tests:
         exp_alerts: []
       - eval_time: 70s
         alertname: DevServiceUnavailable
-        exp_alerts: []
-      - eval_time: 80s
-        alertname: DevServiceUnavailable
         exp_alerts:
           - exp_labels: {namespace: dev, service: redis, severity: critical}
             exp_annotations:
@@ -254,9 +380,36 @@ tests:
           - exp_labels: {namespace: dev, service: redis, severity: critical}
             exp_annotations:
               summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
-      - eval_time: 190s
+      - eval_time: 160s
+        alertname: DevServiceUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: dev, service: redis, severity: critical}
+            exp_annotations:
+              summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'
+      - eval_time: 170s
         alertname: DevServiceUnavailable
         exp_alerts: []
+    promql_expr_test:
+      - expr: 'sum(ureka:dev_ready_pods:count{service="redis"}) or vector(0)'
+        eval_time: 50s
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'sum(ureka:dev_ready_pods:count{service="redis"}) or vector(0)'
+        eval_time: 60s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: 'sum(ureka:dev_ready_pods:count{service="redis"}) or vector(0)'
+        eval_time: 100s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: 'sum(ureka:dev_ready_pods:count{service="redis"}) or vector(0)'
+        eval_time: 110s
+        exp_samples:
+          - labels: '{}'
+            value: 1
   # F4: 정상 recommend를 replicas 0으로 축소 / Pod 없음. prod recommend는 dev 결손을 숨기지 않는다.
   - interval: 10s
     input_series:
