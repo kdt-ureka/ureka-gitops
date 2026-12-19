@@ -8,6 +8,13 @@ route:
   group_interval: 5m
   repeat_interval: 4h
   routes:
+    # 짧은 전체 중단 전용: 다른 critical 알림의 기존 대기 설정은 그대로 둔다.
+    - matchers: ['alertname="DevServiceUnavailable"']
+      receiver: discord
+      group_by: [alertname, namespace, service]
+      group_wait: 0s
+      group_interval: 30s
+      repeat_interval: 1h
     - matchers: ['severity="critical"']
       receiver: discord
       group_wait: 10s
@@ -21,7 +28,7 @@ receivers:
         message: |-
           {{ range .Alerts -}}
           • {{ or .Annotations.summary .Labels.alertname }}
-            {{ with .Labels.namespace }}namespace={{ . }} {{ end }}{{ with .Labels.deployment }}deployment={{ . }} {{ end }}{{ with .Labels.rollout }}rollout={{ . }} {{ end }}{{ with .Labels.pod }}pod={{ . }} {{ end }}{{ with .Labels.application }}app={{ . }} {{ end }}
+            {{ with .Labels.namespace }}namespace={{ . }} {{ end }}{{ with .Labels.service }}service={{ . }} {{ end }}{{ with .Labels.deployment }}deployment={{ . }} {{ end }}{{ with .Labels.rollout }}rollout={{ . }} {{ end }}{{ with .Labels.pod }}pod={{ . }} {{ end }}{{ with .Labels.application }}app={{ . }} {{ end }}
           {{ with .Annotations.runbook_url }}  <{{ . }}>
           {{ end }}
           {{- end }}

@@ -1,0 +1,41 @@
+# EKS dev 전용. Pod 상태 기반이며 실제 HTTP/Redis 업무 요청 성공을 보장하지 않는다.
+# Deployment와 Rollout 모두 ReplicaSet을 통해 Pod를 만든다. 이름은 environments/base와 dev data의 정본과 일치한다.
+groups:
+  - name: ureka-dev-availability
+    interval: 10s
+    rules:
+      - record: ureka:dev_ready_pods:count
+        expr: |
+          count by (service) (
+            label_replace(
+              kube_pod_owner{namespace="dev",owner_kind="ReplicaSet",owner_is_controller="true",owner_name=~"(ureka-auth|ureka-content|ureka-chat|ureka-chat-worker|ureka-recommend|ureka-frontend|ureka-ops|ureka-agent|redis)-[^-]+"} == 1,
+              "service", "$1", "owner_name", "(.+)-[^-]+"
+            )
+            and on(namespace,pod,uid) (kube_pod_status_ready{namespace="dev",condition="true"} == 1)
+            unless on(namespace,pod,uid) kube_pod_deletion_timestamp{namespace="dev"}
+          )
+      - alert: DevServiceUnavailable
+        # 감시 대상은 고정 목록이다. Pod/ReplicaSet 자체가 사라지거나 spec.replicas=0이어도 감지한다.
+        # KSM 장애/초기 수집 중을 전체 서비스 장애로 오인하지 않도록 최근 1분에 실패 없이 정상 샘플 5개 이상, 마지막 샘플 20초 미만일 때만 판단한다.
+        # 10초 scrape에서 샘플 하나가 늦어져도 pending이 불필요하게 초기화되지 않도록 허용한다.
+        expr: |
+          (
+            absent(ureka:dev_ready_pods:count{service="ureka-auth"})
+            or absent(ureka:dev_ready_pods:count{service="ureka-content"})
+            or absent(ureka:dev_ready_pods:count{service="ureka-chat"})
+            or absent(ureka:dev_ready_pods:count{service="ureka-chat-worker"})
+            or absent(ureka:dev_ready_pods:count{service="ureka-recommend"})
+            or absent(ureka:dev_ready_pods:count{service="ureka-frontend"})
+            or absent(ureka:dev_ready_pods:count{service="ureka-ops"})
+            or absent(ureka:dev_ready_pods:count{service="ureka-agent"})
+            or absent(ureka:dev_ready_pods:count{service="redis"})
+          )
+          and on() (up{job="kube-state-metrics"} == 1)
+          and on() (time() - timestamp(up{job="kube-state-metrics"}) < 20)
+          and on() (min_over_time(up{job="kube-state-metrics"}[1m]) == 1)
+          and on() (count_over_time(up{job="kube-state-metrics"}[1m]) >= 5)
+        for: 10s
+        keep_firing_for: 1m
+        labels: {namespace: dev, severity: critical}
+        annotations:
+          summary: 'dev 서비스에 사용 가능한 Ready Pod가 없음'

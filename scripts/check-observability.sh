@@ -44,7 +44,11 @@ docs=[d for d in yaml.safe_load_all((root/'eks.yaml').read_text()) if d]
 def data(name):
  return next(d for d in docs if d['kind']=='ConfigMap' and d['metadata']['name']==name)['data']
 (root/'alertmanager.yml').write_text(data('obs-alertmanager')['alertmanager.yml'])
-(root/'prometheus-eks.yml').write_text(data('obs-prometheus')['prometheus.yml'])
+prom=data('obs-prometheus')
+(root/'prometheus-eks.yml').write_text(prom['prometheus.yml'])
+(root/'dev-availability-rules.yml').write_text(prom['dev-availability-rules.yml'])
 PY
 "${AMTOOL:-amtool}" check-config "$work/alertmanager.yml"
 "$promtool" check config --syntax-only "$work/prometheus-eks.yml"
+"$promtool" check rules "$work/dev-availability-rules.yml"
+(cd tests/observability && "$promtool" test rules dev-availability-test.yml)

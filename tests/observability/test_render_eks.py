@@ -258,11 +258,69 @@ class EksObservability(unittest.TestCase):
         self.assertTrue(load(VALUES)['appMetrics']['enabled'])
         self.assertTrue(load(VALUES)['appMetrics']['chatEnabled'])
 
+    def test_fast_availability_rules_are_eks_dev_only(self):
+        prom = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-prometheus')['data']
+        config = yaml.safe_load(prom['prometheus.yml'])
+        self.assertEqual(config['global'], {'scrape_interval': '30s', 'evaluation_interval': '30s'})
+        self.assertEqual(set(config['rule_files']), {
+            '/etc/prometheus/rules.yml', '/etc/prometheus/dev-availability-rules.yml'})
+        for job in config['scrape_configs']:
+            if job['job_name'] == 'kube-state-metrics':
+                self.assertEqual(job['scrape_interval'], '10s')
+            else:
+                self.assertNotIn('scrape_interval', job)
+        group, = yaml.safe_load(prom['dev-availability-rules.yml'])['groups']
+        self.assertEqual(group['interval'], '10s')
+        record, alert = group['rules']
+        self.assertEqual(alert['alert'], 'DevServiceUnavailable')
+        self.assertEqual(alert['labels'], {'namespace': 'dev', 'severity': 'critical'})
+        self.assertEqual(alert['for'], '10s')
+        self.assertEqual(alert['keep_firing_for'], '1m')
+        expected = {load(f'environments/base/ureka-{release}.yaml')['name']
+                    for svc in load('argocd/eks/apps/values.yaml')['services']
+                    if 'dev' in svc.get('envs', ['dev'])
+                    for release in svc['releases']}
+        expected.add('redis')
+        self.assertEqual(set(re.findall(r'absent\(ureka:dev_ready_pods:count\{service="([^"]+)"\}\)', alert['expr'])), expected)
+        match = re.search(r'owner_name=~"\(([^"]+)\)-\[\^-\]\+"', record['expr'])
+        self.assertIsNotNone(match)
+        self.assertEqual(set(match.group(1).split('|')), expected)
+        self.assertIn('namespace="dev"', record['expr'])
+        self.assertIn('owner_kind="ReplicaSet"', record['expr'])
+        self.assertIn('owner_is_controller="true"', record['expr'])
+        self.assertIn('kube_pod_deletion_timestamp', record['expr'])
+
+        out = subprocess.check_output(['helm', 'template', 'ureka-observability', CHART,
+                                      '-n', 'observability', '-f', EC2_VALUES],
+                                      cwd=ROOT, text=True)
+        ec2 = next(d for d in yaml.safe_load_all(out) if d and d['kind'] == 'ConfigMap'
+                   and d['metadata']['name'] == 'obs-prometheus')['data']
+        self.assertNotIn('dev-availability-rules.yml', ec2)
+        ec2config = yaml.safe_load(ec2['prometheus.yml'])
+        self.assertEqual(ec2config['rule_files'], ['/etc/prometheus/rules.yml'])
+        self.assertTrue(all('scrape_interval' not in j for j in ec2config['scrape_configs']))
+
+    def test_fast_availability_routing_does_not_change_other_alerts(self):
+        cfg = next(d for d in self.kind('ConfigMap') if d['metadata']['name'] == 'obs-alertmanager')
+        config = yaml.safe_load(cfg['data']['alertmanager.yml'])
+        route = config['route']
+        self.assertEqual(route['group_wait'], '30s')
+        self.assertEqual(route['group_interval'], '5m')
+        fast, critical = route['routes']
+        self.assertEqual(fast['matchers'], ['alertname="DevServiceUnavailable"'])
+        self.assertEqual(fast['group_by'], ['alertname', 'namespace', 'service'])
+        self.assertEqual(fast['group_wait'], '0s')
+        self.assertEqual(fast['group_interval'], '30s')
+        self.assertEqual(critical['matchers'], ['severity="critical"'])
+        self.assertEqual(critical['group_wait'], '10s')
+        self.assertEqual(critical['repeat_interval'], '1h')
+        self.assertIn('.Labels.service', config['receivers'][0]['discord_configs'][0]['message'])
+
     def test_rules_only_use_kube_state_metrics_that_are_collected_and_allowed(self):
         # 규칙이 쓰는 kube_* 지표의 종류(pod·node·deployment)가 kube-state-metrics 수집 인자와 RBAC에 모두 있어야 한다.
         # 규칙 시험은 가짜 시계열을 직접 넣으므로, 수집이 빠져도 통과한다. 여기서 막는다.
-        rules = yaml.safe_load((ROOT / CHART / 'files/rules.yml').read_text())
-        exprs = ' '.join(r['expr'] for g in rules['groups'] for r in g['rules'])
+        rules = [load(f'{CHART}/files/{name}') for name in ('rules.yml', 'dev-availability-rules.yml')]
+        exprs = ' '.join(r['expr'] for file in rules for g in file['groups'] for r in g['rules'])
         kinds = {'pod': 'pods', 'node': 'nodes', 'deployment': 'deployments'}
         used = set(re.findall(r'\bkube_([a-z]+)_', exprs))
         self.assertTrue(used <= set(kinds), used - set(kinds))

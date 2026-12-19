@@ -6,6 +6,10 @@ data:
     {{- tpl (.Files.Get "files/prometheus.yml") . | nindent 4 }}
   rules.yml: |
     {{- .Files.Get "files/rules.yml" | nindent 4 }}
+{{- if .Values.devAvailabilityAlerts.enabled }}
+  dev-availability-rules.yml: |
+    {{- .Files.Get "files/dev-availability-rules.yml" | nindent 4 }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
