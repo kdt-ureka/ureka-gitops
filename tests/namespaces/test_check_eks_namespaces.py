@@ -115,7 +115,7 @@ class MutationTest(unittest.TestCase):
                     errors, _ = c.check_quota("dev", changed, wl)
                 self.assertTrue(any(key in e for e in errors), errors)
 
-    def test_general_nodes_capacity_excludes_spot(self):
+    def test_general_nodes_capacity_four_nodes_fit_three_do_not(self):
         quotas = {env: c.one(c.load(self.tmp / f"{env}-ns.jsonl"), "ResourceQuota")["spec"]["hard"]
                   for env in ("dev", "prod")}
         with redirect_stdout(io.StringIO()):
