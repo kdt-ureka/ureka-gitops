@@ -1,0 +1,59 @@
+# Cluster Autoscaler. 파드가 노드 부족으로 Pending이면 일반 노드 그룹만 늘린다(이번 시험은 자동 축소 금지).
+# 직접 kubectl apply 하지 않는다: scripts/eks/register_autoscaler_app.py가 승인 계정 ID를 IRSA 역할 ARN 자리에 넣어 등록한다.
+# 역할 ARN에는 계정 ID가 있어 이 PUBLIC 저장소에 쓰지 않는다. 자리표시 그대로 등록되면 STS가 거절해 컨트롤러가 일을 못 한다.
+# 이 Application은 Git에서 동기화되지 않는다. 이 파일을 바꾸면 등록 스크립트를 다시 실행한다.
+#
+# 고정값
+# - 차트 kubernetes/autoscaler cluster-autoscaler 9.61.0 (appVersion 1.37.0). 클러스터 쿠버네티스 1.37과 같은 마이너 버전이다.
+# - IAM 역할은 infra/environments/eks/autoscaler.tf(autoscaler_enabled=true일 때만 생성)가 만든다. 먼저 apply한다.
+# - 실제 ASG의 enabled=true, 클러스터=owned, eks:nodegroup-name=ureka-eks-general 태그를 모두 일치시킨다.
+#   스팟 그룹에 공통 태그가 있어도 탐색하지 않는다. 등록 시 EKS 일반 그룹과 ASG 소속도 대조한다.
+# - 최초 검증은 증설만 한다. 축소는 별도 보호 설계·승인·시험 전까지 금지한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-autoscaler
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://kubernetes.github.io/autoscaler
+    chart: cluster-autoscaler
+    targetRevision: 9.61.0
+    helm:
+      releaseName: cluster-autoscaler
+      valuesObject:
+        cloudProvider: aws
+        awsRegion: ap-northeast-2
+        autoDiscovery:
+          clusterName: ureka-eks
+          tags:
+            - k8s.io/cluster-autoscaler/enabled=true
+            - k8s.io/cluster-autoscaler/ureka-eks=owned
+            - eks:nodegroup-name=ureka-eks-general
+        rbac:
+          serviceAccount:
+            create: true
+            name: cluster-autoscaler
+            annotations:
+              eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID_INJECTED_AT_REGISTRATION:role/ureka-eks-cluster-autoscaler"
+        replicaCount: 1
+        resources:
+          requests:
+            cpu: 50m
+            memory: 256Mi
+          limits:
+            memory: 512Mi
+        extraArgs:
+          # 같은 크기의 노드 그룹이 여러 개일 때 균형을 맞추는 기능은 쓰지 않는다(일반 그룹 하나).
+          balance-similar-node-groups: false
+          scale-down-enabled: false
+          skip-nodes-with-system-pods: true
+          expander: least-waste
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    # 플랫폼 구성 요소라 사람이 Sync한다(prod 수동 동기화 원칙과 같게).
+    syncOptions:
+      - ServerSideApply=true

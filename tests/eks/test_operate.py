@@ -67,6 +67,91 @@ class SafetyTests(unittest.TestCase):
             with self.subTest(plan=plan), self.assertRaises(op.SafeError):
                 op.summarize(plan, True)
 
+    @staticmethod
+    def node_resize(before, after, actions=None):
+        def scaling(size):
+            return {"scaling_config": [{"min_size": 2, "max_size": size[0], "desired_size": size[1]}]}
+        return {"address": "aws_eks_node_group.this",
+                "change": {"actions": actions or ["update"], "before": scaling(before), "after": scaling(after)}}
+
+    def test_autoscaler_resize_guard_preserves_fixed_three(self):
+        for before, after, actions, expected in (
+            ((4, 4), (4, 2), ["update"], True),
+            ((4, 4), (3, 3), ["update"], True),
+            ((3, 2), (4, 2), ["update"], True),
+            ((4, 3), (4, 3), ["no-op"], False),
+            ((3, 2), (3, 3), ["update"], False),
+            ((3, 2), (4, 2), ["create"], False),
+            ((4, 4), (4, 4), ["delete"], False),
+        ):
+            with self.subTest(before=before, after=after, actions=actions):
+                self.assertEqual(op.needs_autoscaler_stop({"resource_changes": [
+                    self.node_resize(before, after, actions)]}), expected)
+
+    def test_autoscaler_node_group_replacement_cannot_be_approved(self):
+        self.apply_mocks()
+        for actions in (["delete", "create"], ["create", "delete"]):
+            for confirmed in (False, True):
+                with self.subTest(actions=actions, confirmed=confirmed):
+                    self.args.confirm_autoscaler_stopped = confirmed
+                    resource = self.node_resize((4, 4), (4, 3), actions)
+
+                    def tf(*args):
+                        self.assertNotIn("apply", args)
+                        if args[0] == "plan":
+                            Path(next(a.split("=", 1)[1] for a in args if a.startswith("-out="))).write_bytes(b"saved")
+                            return "synthetic log"
+                        if args[0] == "show":
+                            return json.dumps({"variables": {
+                                "allowed_account_ids": {"value": [self.args.expected_account_id]},
+                                "aws_region": {"value": "ap-northeast-2"}},
+                                "resource_changes": [resource]})
+                        return ""
+
+                    self.operator.tf = tf
+                    with patch.object(op, "source_digest", return_value="source"):
+                        with self.assertRaisesRegex(op.SafeError, "삭제·교체"):
+                            self.operator.plan()
+                    self.assertFalse(list(self.root.glob("review-*/review.json")))
+
+    def test_autoscaler_resize_plan_requires_attestation(self):
+        self.apply_mocks()
+        def tf(*args):
+            if args[0] == "plan":
+                Path(next(a.split("=", 1)[1] for a in args if a.startswith("-out="))).write_bytes(b"saved")
+                return "synthetic log"
+            if args[0] == "show":
+                return json.dumps({"variables": {"allowed_account_ids": {"value": [self.args.expected_account_id]},
+                                                  "aws_region": {"value": "ap-northeast-2"}},
+                                   "resource_changes": [self.node_resize((4, 4), (4, 3))]})
+            return ""
+        self.operator.tf = tf
+        with patch.object(op, "source_digest", return_value="source"):
+            with self.assertRaisesRegex(op.SafeError, "CA 중지"):
+                self.operator.plan()
+            self.assertFalse(list(self.root.glob("review-*/review.json")))
+            self.args.confirm_autoscaler_stopped = True
+            self.operator.plan()
+        records = list(self.root.glob("review-*/review.json"))
+        self.assertEqual(len(records), 1)
+        self.assertIs(json.loads(records[0].read_text())["ca_stop_required"], True)
+
+    def test_autoscaler_resize_apply_requires_fresh_attestation(self):
+        folder, review = self.review()
+        review["ca_stop_required"] = True
+        (folder / "review.json").write_text(json.dumps(review))
+        self.args.confirm = hashlib.sha256(json.dumps(review, sort_keys=True).encode()).hexdigest()
+        self.apply_mocks()
+        with patch.object(op, "source_digest", return_value="source"), patch.object(op.time, "time", return_value=101), \
+             patch.object(self.operator, "tf") as tf:
+            with self.assertRaisesRegex(op.SafeError, "CA 중지"):
+                self.operator.apply()
+            tf.assert_not_called()
+            self.assertFalse((folder / "attempted").exists())
+            self.args.confirm_autoscaler_stopped = True
+            self.operator.apply()
+            tf.assert_called_once()
+
     def test_wrong_account_stops_before_terraform(self):
         with patch.object(self.operator, "aws", return_value={"Account": "other"}), \
              patch.object(self.operator, "init") as init:

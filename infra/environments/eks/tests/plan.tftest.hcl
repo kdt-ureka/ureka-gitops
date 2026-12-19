@@ -300,3 +300,44 @@ run "loadtest_node_count_is_bounded" {
   }
   expect_failures = [var.loadtest_nodes]
 }
+
+run "autoscaler_off_by_default" {
+  command = plan
+  assert {
+    condition     = length(aws_iam_role.autoscaler) == 0 && length(aws_iam_role_policy.autoscaler) == 0 && aws_eks_node_group.this.scaling_config[0].max_size == 3
+    error_message = "Without the switch there is no autoscaler role and the node maximum stays 3."
+  }
+}
+
+run "autoscaler_enabled" {
+  command = apply
+  variables { autoscaler_enabled = true }
+  assert {
+    condition     = aws_eks_node_group.this.scaling_config[0].max_size == 4 && aws_eks_node_group.this.scaling_config[0].desired_size == 2
+    error_message = "The switch raises only the maximum; the starting size is unchanged."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.autoscaler[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.ap-northeast-2.amazonaws.com/id/TEST:sub"] == "system:serviceaccount:kube-system:cluster-autoscaler"
+    error_message = "Autoscaler role trusts only its own ServiceAccount."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.autoscaler[0].policy).Statement[1].Condition.StringEquals == {
+      "aws:ResourceTag/eks:nodegroup-name"                  = "ureka-eks-general"
+      "aws:ResourceTag/k8s.io/cluster-autoscaler/enabled"   = "true"
+      "aws:ResourceTag/k8s.io/cluster-autoscaler/ureka-eks" = "owned"
+    } && toset(jsondecode(aws_iam_role_policy.autoscaler[0].policy).Statement[1].Action) == toset(["autoscaling:SetDesiredCapacity"])
+    error_message = "Size changes are limited to the general node group."
+  }
+}
+
+run "fixed_three_without_autoscaler" {
+  command = plan
+  variables {
+    desired_nodes      = 3
+    autoscaler_enabled = false
+  }
+  assert {
+    condition     = aws_eks_node_group.this.scaling_config[0].desired_size == 3 && aws_eks_node_group.this.scaling_config[0].max_size == 3 && length(aws_iam_role.autoscaler) == 0
+    error_message = "The existing fixed-three path must remain available."
+  }
+}

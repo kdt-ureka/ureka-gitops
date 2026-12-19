@@ -130,6 +130,7 @@ aws_iam_role.eso_reader aws_iam_role_policy.eso_reader
 aws_iam_role.fluent_bit aws_iam_role_policy.fluent_bit
 aws_sqs_queue.chat aws_sqs_queue.chat_dlq aws_sqs_queue_redrive_allow_policy.chat_dlq aws_sqs_queue_policy.chat_tls_only
 aws_iam_role.chat_sqs aws_iam_role_policy.chat_sqs
+aws_iam_role.autoscaler aws_iam_role_policy.autoscaler
 """.split())
 PUBLIC_RESOURCES = frozenset("""
 aws_acm_certificate.public aws_route53_record.cert_validation aws_acm_certificate_validation.public
@@ -1033,6 +1034,8 @@ def main(argv=None):
     parser.add_argument('--review-dir')
     parser.add_argument('--confirm')
     parser.add_argument('--confirm-cleanup')
+    parser.add_argument('--confirm-autoscaler-stopped', action='store_true',
+                        help='CA stopped, workloads reduced and node drain checked (plan and apply).')
     parser.add_argument('--confirm-residue')
     parser.add_argument('--verify-existing', action='store_true', help='content 단계에서 기존 prod를 읽기 전용 대조, COPY 없음')
     parser.add_argument('--confirm-env', choices=('dev', 'prod'))
