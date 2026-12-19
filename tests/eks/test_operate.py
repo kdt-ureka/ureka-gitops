@@ -88,6 +88,32 @@ class SafetyTests(unittest.TestCase):
                 self.assertEqual(op.needs_autoscaler_stop({"resource_changes": [
                     self.node_resize(before, after, actions)]}), expected)
 
+    def test_autoscaler_node_group_replacement_cannot_be_approved(self):
+        self.apply_mocks()
+        for actions in (["delete", "create"], ["create", "delete"]):
+            for confirmed in (False, True):
+                with self.subTest(actions=actions, confirmed=confirmed):
+                    self.args.confirm_autoscaler_stopped = confirmed
+                    resource = self.node_resize((4, 4), (4, 3), actions)
+
+                    def tf(*args):
+                        self.assertNotIn("apply", args)
+                        if args[0] == "plan":
+                            Path(next(a.split("=", 1)[1] for a in args if a.startswith("-out="))).write_bytes(b"saved")
+                            return "synthetic log"
+                        if args[0] == "show":
+                            return json.dumps({"variables": {
+                                "allowed_account_ids": {"value": [self.args.expected_account_id]},
+                                "aws_region": {"value": "ap-northeast-2"}},
+                                "resource_changes": [resource]})
+                        return ""
+
+                    self.operator.tf = tf
+                    with patch.object(op, "source_digest", return_value="source"):
+                        with self.assertRaisesRegex(op.SafeError, "삭제·교체"):
+                            self.operator.plan()
+                    self.assertFalse(list(self.root.glob("review-*/review.json")))
+
     def test_autoscaler_resize_plan_requires_attestation(self):
         self.apply_mocks()
         def tf(*args):

@@ -11,6 +11,7 @@
 - 2대에서 4대로 늘면 t3.large On-Demand 최대 2대와 암호화된 20GiB 루트 EBS 최대 2개가 추가된다. NAT 개수는 그대로지만 처리량·외부 트래픽 비용은 증가할 수 있다.
 - 시작 전 각 private subnet/AZ의 사용 가능 IP와 VPC CNI Pod IP/ENI 여유, On-Demand Standard vCPU 쿼터(일반 최대 8 vCPU 및 같은 리전의 다른 인스턴스), 스팟 쿼터와 부하 노드 동시 사용분, EC2/EBS/NAT 예상 비용을 운영자가 실제 값으로 확인한다. 여유가 불충분하거나 확인할 수 없으면 시험하지 않는다.
 - CN이 허용 비용 잔액 및 시험 종료 시각을 먼저 정하고 기록한다. 시연 준비 마감(18시)까지 증설 실패, 비용 한도 도달 예상, 서비스 오류 증가·건강 상태 악화, IP/쿼터 부족 중 하나라도 생기면 중단한다. 자동 축소가 없으므로 최종 정리 완료까지 비용이 계속 발생한다.
+- 증설된 EC2가 클러스터에 등록되지 않으면 CA가 실패 인스턴스 종료를 시도할 수 있으나 Terminate 권한을 제거했으므로 AccessDenied가 발생하고 인스턴스가 남을 수 있다. 이 경우 추가 증설 시험을 중단하고 CA를 중지한 뒤 승인된 정리 창에서 일반 ASG·EC2·EBS 잔존을 확인해 기존 EKS 종료/정리 절차로 수동 정리하고 비용 종료까지 확인한다. 임의로 Terminate 권한을 추가하지 않는다.
 - 노드가 늘어도 dev/prod ResourceQuota·LimitRange가 늘지 않는다. Quota 거부는 노드 부족 Pending과 구분한다. dev/prod 설정은 이번 시험에서 변경하지 않는다.
 
 ## 1. 기동 및 등록
@@ -76,6 +77,7 @@ Pending 발생→증설 요청→Ready→Running의 시각, 노드 수 변화, �
 ## 3. Terraform/CA 소유권과 종료·고정 3대 복귀
 
 Terraform은 기존 고정 노드 운영을 위해 desired_size를 계속 관리한다. CA가 동작하는 동안 EKS Terraform plan/apply(직접 명령 포함)를 **동결**한다.
+공개 입구 `testers`↔`open` 등 노드 외 EKS Terraform 변경에도 이 동결이 적용된다. 긴급 공개 차단 시 Terraform 변경으로 우회하지 말고 [공개 입구 끄기 절차](eks-public.md#끄기-순서-하나로-고정)에 따라 운영자가 `ureka-prod-public-ingress` Application을 리소스와 함께 삭제한다. ALB 컨트롤러는 유지하고 ALB 제거 및 외부 접속 차단을 실제 확인한다(삭제 완료 전까지 차단을 단정하지 않는다).
 공통 운영 도구는 기존 일반 그룹이 CA 모드(max 4)이거나 그 모드로 변경될 때 scaling_config 변경을 감지하면 기본적으로 plan을 승인 가능한 상태로 만들지 않는다.
 예외로 크기를 바꿀 때는 다음 순서가 필수다.
 
