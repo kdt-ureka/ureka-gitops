@@ -32,74 +32,74 @@ kind(1.36.1)는 시험용 Pod로만 확인했고, EKS 1.37 호환은 아직 확�
 
 ## 자원 상한 계산
 
-### 서비스 7개 (EC2 dev values 기준, EKS values는 #43에서 같은 값으로 시작)
+### DEV Chat 확장 (2026-12-19, #57)
 
-| | CPU 요청 | 메모리 요청 | CPU 상한 합 | 메모리 상한 합 | 파드 |
+40 VU에서 p95 중앙값 533ms·52.44 RPS, 80 VU에서 p95 2828ms·오류율 3%,
+Chat CPU 490m/500m·HPA 최대 2개라는 시험 관측을 받아 DEV만 변경한다.
+CPU request 50m → 300m, HPA 목표 300% → 50%, 최대 2 → 4개다.
+CPU limit은 500m 그대로이며, HPA의 절대 CPU 목표도 150m로 같다.
+CPU 사용률·요청 분산·limit 병목이 개선되는지는 적용 승인 후 같은 부하로 재측정해야 한다.
+
+검사기는 각 환경 Helm 렌더링과 Redis·Mailpit 데이터 계층을 합산한다.
+상시 최대는 HPA maxReplicas(없으면 replicas), 배포 최대는 여기에 각 앱의 surge와
+chat PreSync 마이그레이션 Job을 더한다. Recreate 데이터 계층에는 surge가 없다.
+Chat 4개는 기본 25% 올림으로 배포 때 5개가 되어 CPU 요청 1500m를 차지한다.
+
+| 환경·상태 | CPU 요청 | 메모리 요청 | CPU limit 합 | 메모리 limit 합 | Pod |
 |---|---:|---:|---:|---:|---:|
-| 평상시 (auth 2개, 나머지 1개) | 790m | 2464Mi | 6000m | 4224Mi | 8 |
-| 최대: 모든 앱이 동시에 갱신 | 1510m | 4544Mi | 11500m | 8064Mi | 16 |
+| DEV HPA 최대 상시 | 2065m | 3904Mi | 10000m | 7552Mi | 17 |
+| DEV 전체 동시 배포 + Job | 3140m | 6176Mi | 15700m | 11776Mi | 26 |
+| PROD HPA 최대 상시 | 1025m | 3776Mi | 9300m | 6912Mi | 16 |
+| PROD 전체 동시 배포 + Job | 1600m | 6048Mi | 15000m | 11072Mi | 25 |
 
-최대치에 넣은 것:
-
-- Deployment 6개의 롤링 업데이트 추가 파드: 각 1개(기본 maxSurge 25%를 올림)
-- auth 카나리 새 파드 1개: 트래픽 라우팅 없는 canary라 새 파드가 먼저 뜬다.
-- chat 마이그레이션 Job 1개
-
-동시 갱신을 기준으로 잡은 이유는 두 가지다.
-
-- 이미지 흐름(EC2 dev → EKS dev → EKS prod)에서 한 PR이 여러 서비스 이미지를 한 번에 바꿀 수 있다.
-- auth 카나리가 수동 pause로 멈춘 동안 다른 앱이 자동 동기화될 수 있다(교차 검토 필수 2).
-
-검사기는 렌더링된 `strategy`(Recreate·maxSurge)를 읽어 추가 파드를 센다. #43에서 동시 배포를 줄이면 값이 자동으로 바뀐다.
-배포를 줄이는 방법은 두 가지다.
-
-- dev surge 0: 다운타임을 감수한다.
-- sync 순서 직렬화: 이전 앱 완료 조건을 함께 보장해야 한다.
+PROD 값은 이번 기준 커밋의 렌더링 결과이며 PROD 매니페스트는 바꾸지 않는다.
+모든 앱이 한 PR에서 바뀌거나 auth 카나리 pause 중 다른 앱이 갱신될 수 있어 동시 배포를 센다.
+종료가 지연되는 Pod의 추가 점유는 이 모델에 포함하지 않는다. 종료 중인 Pod는 Quota에서 즉시
+빠지지 않을 수 있다. CPU 요청 여유는 360m로 Chat Pod 1개(300m)분뿐이다. 실제 배포 중 Quota 사용량과
+Pending·종료 지연을 확인해야 하며, 이 계산이 무중단 배포를 보장하지 않는다.
 
 ### Quota와 LimitRange
 
-| | dev | prod |
-|---|---|---|
-| requests.cpu / limits.cpu | 1600m / 15 | 1600m / 13 |
-| requests.memory / limits.memory | 6Gi / 11Gi | 5Gi / 9Gi |
-| pods | 24 | 20 |
+| 항목 | DEV 변경 후 | PROD 유지 |
+|---|---:|---:|
+| requests.cpu | 3500m | 1600m |
+| requests.memory | 7Gi | 6Gi |
+| limits.cpu | 17 | 15 |
+| limits.memory | 13Gi | 11Gi |
+| pods | 28 | 26 |
 | services.loadbalancers / nodeports | 0 / 0 | 0 / 0 |
-| PVC / 저장 용량 | 2개 / 20Gi (ingest 원본·결과) | 0 |
+| PVC / 저장 용량 | 2개 / 20Gi | 0 |
 
-- dev는 HPA 대상(auth·content·chat 최대 2개)과 chat-worker 2개를 전제로 올렸다. 검사기는 HPA가 있으면 최대 개수로 센다. CPU 요청 상한은 노드 2대 때문에 그대로다. 아래 비율은 올리기 전 prod 기준이다.
-- 동시 갱신 최대치 대비 CPU 요청 94%, 메모리 요청 89%, CPU 상한 96%, 메모리 상한 88%다.
-- 데이터 계층(Redis·Mailpit, #43)도 같은 Quota에 센다. 시험은 `environments/eks/<env>/data`가 있으면 함께 렌더링한다.
-  - Recreate 전략이라 배포 중 추가 파드는 없다.
-  - #43 prod values 기준 최대치는 요청 1520m·4640Mi, 상한 12.2코어·8320Mi, 파드 18이다. 그래서 prod limits.cpu를 13으로 올렸다(94%).
-  - dev는 #43 values 기준 상한 11.2코어라 12로 둔다(93%).
-- dev는 prod와 같은 서비스·같은 values라 최대치가 같아서 Quota도 같다. dev를 더 작게 하려면 위의 #43 결정이 먼저다.
-- ingest(Job·파일 Pod, 요청 140m·384Mi, 상한 1.7코어·1.75Gi)는 지금 수동 실행이다. 배포 중에는 돌리지 않는다.
-  - 평상시와 함께는 들어간다.
-  - 동시 갱신과 겹치면 상한을 넘는다.
-  - 자동·예약 적재를 붙이면 #43에서 직렬화하거나 용량을 따로 잡는다.
-- prod PVC 0이라 지금의 PVC 기반 ingest는 prod에서 실행할 수 없다.
-  - content를 prod에 재적재하기로 정하면 이 값을 PR로 올린다.
-  - 복사 방식이면 그대로 둔다.
-- 공개는 #64 ALB Ingress(target-type ip)로만 한다. LoadBalancer·NodePort Service는 Quota 0으로 만들 수 없다.
-- LimitRange(컨테이너 하나, 두 환경 같음)
-  - 값을 적지 않으면 요청 50m·64Mi, 상한 500m·256Mi가 들어간다. 최대는 1코어·1Gi다.
-  - 지금 가장 큰 컨테이너는 1코어·768Mi(auth·content·ops)이고, ingest Job과 Prometheus가 정확히 1Gi다.
-  - 관측은 monitoring 네임스페이스(`argocd/eks/observability-app.yaml`)라 이 LimitRange 대상이 아니다. dev/prod로 옮기면 Quota·PVC까지 다시 계산한다.
+DEV 배포 최대치는 다섯 자원 상한 모두의 86~93%다. Quota limit 합은 CPU의 물리 용량
+보장이 아니며, 스케줄링 용량 비교에는 requests를 쓴다.
+LimitRange는 그대로다(컨테이너 기본 request 50m·64Mi, limit 500m·256Mi, 최대 1 CPU·1Gi).
+공개 입구는 ALB Ingress(target-type ip)만 허용한다.
+수동 ingest·임시 시험 Job은 동시 배포 계산에서 제외하며 배포 중에는 실행하지 않는다.
+예약 적재를 추가하거나 시험 Job을 같이 실행하려면 자원 예산을 별도로 계산해야 한다.
 
-### 클러스터 용량 (t3.large 2대, 추정)
+### 일반 노드 최대 4대의 용량 예산 (추정)
 
-노드 하나의 allocatable은 약 1930m·7100Mi로 추정했다(EKS AL2023 기본 예약을 뺀 값이며 실측 전이다).
-시스템(kube-system·Argo CD·Argo Rollouts·관측) 요청은 약 600m·1.5Gi로 추정했다.
+일반 t3.large 노드당 allocatable 추정 1930m·7100Mi, 최대 4대는 7720m·28400Mi다.
+부하 생성용 spot 노드는 업무 Pod 용량으로 계산하지 않는다.
+기존 2대 시스템 예약 추정 600m·1536Mi를 4대에 비례해 1200m·3072Mi로 늘렸다.
+이는 kube-system·Argo CD·Rollouts·관측 요청의 실측치가 아니다.
 
-- 두 환경 Quota 요청을 다 채우면 시스템 몫까지 CPU 3800m / 3860m(98%), 메모리 11776Mi / 14200Mi(83%)다.
-  - CPU가 빠듯하다. 다만 이것은 두 환경이 동시에 최대 갱신을 할 때의 상한이고, 평상시 요청은 두 환경 합 1580m이다.
-  - 넘치면 Pod가 Pending이 되고, 3대(`desired_nodes=3`)로 늘리거나 dev 배포를 직렬화해 푼다.
-- 시스템 추정 600m·1.5Gi 중 관측 차트 세 구성요소가 250m·1024Mi다. 나머지 350m·512Mi로 ESO·Argo CD·Argo Rollouts·EKS 애드온이 충분한지는 확인하지 않았다.
-- 노드 1대가 멈추면 전부 다시 올라오지 못한다. 2대 구성은 HA가 아니다(docs/eks.md).
-- EKS를 켜면 실제 값을 확인하고, 다르면 `tests/namespaces/check_eks_namespaces.py`의 상수와 Quota를 함께 고친다.
-  - `kubectl describe node`의 Allocatable
-  - `kubectl describe quota -n prod`
-  - 카나리 중 노드 요청률
+- 두 환경 Quota 요청 + 시스템 예약: CPU 3500 + 1600 + 1200 = **6300m / 7720m**,
+  메모리 7168 + 6144 + 3072 = **16384Mi / 28400Mi**.
+- 같은 예산을 일반 노드 3대(5790m)에 넣으면 CPU가 모자란다. 최대 4대는 용량 계획이며
+  평소 3대에서 모든 Quota를 동시에 채울 수 있다는 뜻은 아니다.
+- 기준 main의 Terraform은 `autoscaler_enabled=true`일 때 일반 노드 최대 4대, 기본값 false면
+  최대 3대다. 적용 전에 Autoscaler 활성화 여부와 준비된 노드 용량을 확인해야 한다. 이번 변경은 Terraform을 바꾸지 않는다.
+- 승인 후 실제 Allocatable과 시스템 requests를 확인하고 예약 추정을 보정한다.
+  노드별 배치·가용 영역·Pod 수 제한·종료 지연도 따로 확인한다. 정적 합산 통과는 스케줄링 보장이 아니다.
+
+시험 전에는 일반 노드 3대 고정과 CA 증설 모드 중 사용할 조건을 정하고 기록한다.
+CA는 현재 증설만 하므로 자동 축소되지 않아 늘어난 노드의 비용이 유지된다.
+시험 중 Pending·Quota 이벤트, HPA desired/current, RDS 연결 수(확인된 한도 181)와
+Chat 오류를 함께 기록한다. Pod당 DB 풀 크기는 별도 확인하고, Pod 증가에 따른 연결 증가를 관찰한다.
+
+검사기는 4대 통과·3대 CPU 초과, CPU/메모리 용량 초과 거부와 각 Quota 자원별 surge 누락 거부를
+회귀 시험한다. Chat request·limit·HPA 목표와 최대 복제 수도 렌더링 결과로 확인한다.
 
 ## prod 사람 권한 (RBAC)
 
@@ -174,7 +174,7 @@ bash scripts/test-eks-namespaces.sh
 - 두 환경 합이 노드 용량 추정 안에 들어가는지
 - prod RBAC이 최소 권한인지
 
-검사기 자체 시험 26개는 값 하나씩 망가뜨린 입력이 실패하는지 본다.
+검사기 자체 시험는 값 하나씩 망가뜨린 입력이 실패하는지 본다.
 
 - 라벨 누락·baseline
 - Quota 부족: 옛 계산(카나리+Job만)으로는 들어가지만 동시 갱신은 못 담는 값 포함

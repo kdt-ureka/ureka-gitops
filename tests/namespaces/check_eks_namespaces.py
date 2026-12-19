@@ -9,7 +9,7 @@
 1. Pod Security restricted 라벨이 EC2 dev와 같다.
 2. 서비스 평상시·최대치(모든 앱 동시 갱신 surge + auth 카나리 + 마이그레이션 Job)가 ResourceQuota 안에 들어간다.
 3. 모든 컨테이너가 LimitRange 최대치 이하이고, LimitRange 기본값이 최대치 이하다.
-4. LB·NodePort Service 0, 두 환경 Quota 요청 합 + 시스템 몫이 노드 2대 추정 용량 안에 들어간다.
+4. LB·NodePort Service 0, 두 환경 Quota 요청 합 + 시스템 몫이 일반 노드 최대 4대 추정 용량 안에 들어간다.
 5. prod RBAC: 사람 그룹은 읽기 전용 하나뿐(쓰기·Secret·로그·SA 없음). 카나리 승격·중단은 #43 Argo CD 권한으로 연다.
 """
 
@@ -20,17 +20,18 @@ import math
 import sys
 from pathlib import Path
 
-# t3.large 2대(2 vCPU·8GiB) 추정 allocatable. EKS AL2023 기본 kube-reserved·eviction을 뺀 값이며 실측 전이다.
-NODE_COUNT = 2
+# t3.large 최대 4대(2 vCPU·8GiB) 추정 allocatable. EKS AL2023 기본 kube-reserved·eviction을 뺀 값이며 실측 전이다.
+NODE_COUNT = 4
 NODE_ALLOCATABLE_CPU_M = 1930
 NODE_ALLOCATABLE_MEM_MI = 7100
+# 기존 2대 추정 예약(600m/1536Mi)을 4대에 비례해 두 배로 잡는다. 실측 보장은 아니다.
 # kube-system(CoreDNS·kube-proxy·VPC CNI·EBS CSI)·Argo CD·Argo Rollouts·관측 요청 추정. 실측 뒤 고친다.
-SYSTEM_RESERVE_CPU_M = 600
-SYSTEM_RESERVE_MEM_MI = 1536
+SYSTEM_RESERVE_CPU_M = 1200
+SYSTEM_RESERVE_MEM_MI = 3072
 
 EXPECTED_SERVICES = {
     "ureka-auth", "ureka-chat", "ureka-chat-worker", "ureka-content",
-    "ureka-ops", "ureka-recommend", "ureka-frontend",
+    "ureka-ops", "ureka-recommend", "ureka-frontend", "ureka-agent",
 }
 PSA_PREFIX = "pod-security.kubernetes.io/"
 
@@ -260,14 +261,14 @@ def check_quota(env: str, ns_objs: list[dict], workloads: list[dict]) -> tuple[l
     return errors, quota
 
 
-def check_cluster_fit(quotas: dict[str, dict]) -> list[str]:
+def check_cluster_fit(quotas: dict[str, dict], node_count: int = NODE_COUNT) -> list[str]:
     errors = []
-    cap_cpu = NODE_COUNT * NODE_ALLOCATABLE_CPU_M
-    cap_mem = NODE_COUNT * NODE_ALLOCATABLE_MEM_MI
+    cap_cpu = node_count * NODE_ALLOCATABLE_CPU_M
+    cap_mem = node_count * NODE_ALLOCATABLE_MEM_MI
     req_cpu = SYSTEM_RESERVE_CPU_M + sum(cpu_m(q["requests.cpu"]) for q in quotas.values())
     req_mem = SYSTEM_RESERVE_MEM_MI + sum(mem_mi(q["requests.memory"]) for q in quotas.values())
     print(f"[클러스터] 두 환경 Quota 요청 합 + 시스템 추정: CPU {req_cpu}m / {cap_cpu}m, "
-          f"메모리 {req_mem:.0f}Mi / {cap_mem}Mi (추정 allocatable, 노드 {NODE_COUNT}대)")
+          f"메모리 {req_mem:.0f}Mi / {cap_mem}Mi (추정 allocatable, 일반 노드 {node_count}대, spot 제외)")
     if req_cpu > cap_cpu:
         errors.append(f"두 환경 Quota CPU 요청 합 + 시스템 {req_cpu}m가 노드 용량 추정 {cap_cpu}m를 넘는다")
     if req_mem > cap_mem:

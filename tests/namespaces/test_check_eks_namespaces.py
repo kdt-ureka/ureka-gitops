@@ -87,6 +87,42 @@ class MutationTest(unittest.TestCase):
         self.mutate("dev-workloads.jsonl", lambda objs: objs + [hpa])
         self.assertFails("requests.cpu")
 
+    def test_chat_capacity_policy(self):
+        wl = c.load(self.tmp / "dev-workloads.jsonl")
+        chat = next(o for o in wl if o["kind"] == "Deployment" and o["metadata"]["name"] == "ureka-chat")
+        resources = c.pod_spec(chat)["containers"][0]["resources"]
+        self.assertEqual(c.cpu_m(resources["requests"]["cpu"]), 300)
+        self.assertEqual(c.cpu_m(resources["limits"]["cpu"]), 500)
+        hpa = next(o for o in wl if o["kind"] == "HorizontalPodAutoscaler" and o["spec"]["scaleTargetRef"]["name"] == "ureka-chat")
+        self.assertEqual(hpa["spec"]["maxReplicas"], 4)
+        cpu = next(m["resource"] for m in hpa["spec"]["metrics"] if m.get("resource", {}).get("name") == "cpu")
+        self.assertEqual(cpu["target"]["averageUtilization"], 50)
+
+    def test_each_dev_quota_dimension_includes_surge(self):
+        wl = c.load(self.tmp / "dev-workloads.jsonl")
+        ns = c.load(self.tmp / "dev-ns.jsonl")
+        steady, peak, _ = c.workload_usage(wl, c.one(ns, "LimitRange"))
+        for key, attr in (("requests.cpu", "req_cpu"), ("requests.memory", "req_mem"),
+                          ("limits.cpu", "lim_cpu"), ("limits.memory", "lim_mem"), ("pods", "pods")):
+            with self.subTest(key=key):
+                changed = copy.deepcopy(ns)
+                # HPA 최대 상시량은 들어가지만 배포 추가 Pod 한 단위가 모자란 입력.
+                value = int(getattr(peak, attr)) - 1
+                self.assertGreaterEqual(value, getattr(steady, attr))
+                suffix = "m" if key.endswith("cpu") else "Mi" if key.endswith("memory") else ""
+                c.one(changed, "ResourceQuota")["spec"]["hard"][key] = f"{value}{suffix}"
+                with redirect_stdout(io.StringIO()):
+                    errors, _ = c.check_quota("dev", changed, wl)
+                self.assertTrue(any(key in e for e in errors), errors)
+
+    def test_general_nodes_capacity_four_nodes_fit_three_do_not(self):
+        quotas = {env: c.one(c.load(self.tmp / f"{env}-ns.jsonl"), "ResourceQuota")["spec"]["hard"]
+                  for env in ("dev", "prod")}
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(c.check_cluster_fit(quotas, node_count=4), [])
+            errors = c.check_cluster_fit(quotas, node_count=3)
+        self.assertTrue(any("CPU" in e for e in errors), errors)
+
     def test_loadbalancer_allowed(self):
         self.mutate("prod-ns.jsonl", self.edit(
             "ResourceQuota", lambda o: o["spec"]["hard"].update({"services.loadbalancers": "1"})))
@@ -94,7 +130,12 @@ class MutationTest(unittest.TestCase):
 
     def test_cluster_overcommit(self):
         self.mutate("dev-ns.jsonl", self.edit(
-            "ResourceQuota", lambda o: o["spec"]["hard"].update({"requests.memory": "12Gi"})))
+            "ResourceQuota", lambda o: o["spec"]["hard"].update({"requests.memory": "24Gi"})))
+        self.assertFails("노드 용량")
+
+    def test_cluster_cpu_overcommit(self):
+        self.mutate("dev-ns.jsonl", self.edit(
+            "ResourceQuota", lambda o: o["spec"]["hard"].update({"requests.cpu": "5"})))
         self.assertFails("노드 용량")
 
     def test_container_over_limitrange_max(self):
@@ -108,6 +149,11 @@ class MutationTest(unittest.TestCase):
             o["spec"]["limits"][0]["default"]["memory"] = "2Gi"
         self.mutate("dev-ns.jsonl", self.edit("LimitRange", bad))
         self.assertFails("default가 max")
+
+    def test_missing_prod_agent(self):
+        self.mutate("prod-workloads.jsonl", lambda objs: [
+            o for o in objs if o["metadata"].get("name") != "ureka-agent"])
+        self.assertFails("서비스가 없다")
 
     def test_missing_service(self):
         self.mutate("prod-workloads.jsonl", lambda objs: [
@@ -195,6 +241,8 @@ class MutationTest(unittest.TestCase):
 class QuantityTest(unittest.TestCase):
     def test_surge_pods(self):
         dep = {"kind": "Deployment", "spec": {"replicas": 1}}
+        self.assertEqual(c.surge_pods(dep, 4), 1)
+        self.assertEqual(c.surge_pods(dep, 5), 2)
         self.assertEqual(c.surge_pods(dep), 1)  # 기본 25% 올림
         self.assertEqual(c.surge_pods({"kind": "Deployment", "spec": {"replicas": 2, "strategy": {"type": "Recreate"}}}), 0)
         self.assertEqual(c.surge_pods({"kind": "Deployment", "spec": {"replicas": 4, "strategy": {"rollingUpdate": {"maxSurge": 2}}}}), 2)

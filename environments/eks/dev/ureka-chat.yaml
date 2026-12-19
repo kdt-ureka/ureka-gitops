@@ -12,10 +12,10 @@ image:
   digest: sha256:27e62cb51a45ebdd0e7aab3f002d46a79a9eecf08bf1fdf9b93723ceb81e0f7b
   pullPolicy: IfNotPresent
 
-# EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
+# DEV 부하 시험 병목 대응: CPU 예약을 보장하고 limit은 500m로 유지한다.
 resources:
   requests:
-    cpu: 50m
+    cpu: 300m
     memory: 128Mi
   limits:
     cpu: 500m
@@ -34,12 +34,12 @@ probes:
     failureThreshold: 3
     timeoutSeconds: 3
 
-# CPU 사용량이 요청 50m의 300% = 0.15코어를 넘으면 Pod를 늘린다. 최대 2개는 노드 2대와 CPU 요청 Quota 안에서 정했다.
+# CPU 목표는 요청 300m의 50% = 150m로 유지한다. 최대 4개 + 배포 surge 1개를 Quota에 반영한다.
 autoscaling:
   enabled: true
   minReplicas: 1
-  maxReplicas: 2
-  targetCPUUtilizationPercentage: 300
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 50
 
 # gitops#53: EKS dev는 SQS로 전달한다(prod는 DB 방식 유지). api와 worker는 같은 값이어야 한다(scripts/check-charts.sh가 확인).
 # 큐 주소·IRSA 역할은 계정 ID가 있어 root 앱이 넣는다(argocd/eks/apps environments[].chatSqs). 큐는 infra/environments/eks/sqs.tf.
