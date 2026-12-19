@@ -130,6 +130,7 @@ aws_iam_role.eso_reader aws_iam_role_policy.eso_reader
 aws_iam_role.fluent_bit aws_iam_role_policy.fluent_bit
 aws_sqs_queue.chat aws_sqs_queue.chat_dlq aws_sqs_queue_redrive_allow_policy.chat_dlq aws_sqs_queue_policy.chat_tls_only
 aws_iam_role.chat_sqs aws_iam_role_policy.chat_sqs
+aws_iam_role.autoscaler aws_iam_role_policy.autoscaler
 """.split())
 PUBLIC_RESOURCES = frozenset("""
 aws_acm_certificate.public aws_route53_record.cert_validation aws_acm_certificate_validation.public

@@ -1,0 +1,49 @@
+# 노드 자동 증설 시연용 임시 Deployment. 시험하는 동안만 손으로 적용하고 지운다(Argo CD 앱에 넣지 않는다).
+#   적용: kubectl --context ureka-eks apply -f environments/eks/dev/load/autoscaler-demo.yaml
+#   삭제: kubectl --context ureka-eks delete -f environments/eks/dev/load/autoscaler-demo.yaml
+# 아무 일도 하지 않는 pause 컨테이너가 CPU 요청만 크게 잡는다. 개수를 늘려 일반 노드의 빈 CPU가 모자라게 하면
+# 파드가 Pending이 되고, Cluster Autoscaler가 노드를 늘린다. 지우거나 개수를 줄이면 scale-down-unneeded-time(3분) 뒤에 줄인다.
+# 네임스페이스 loadtest는 k6-setup.yaml이 만든다(먼저 적용). dev·prod Quota를 쓰지 않는다.
+# 부하 시험용 스팟 노드는 taint가 있어 이 파드가 올라가지 않는다(일반 노드 그룹만 늘어난다).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scale-demo
+  namespace: loadtest
+  labels:
+    app.kubernetes.io/name: scale-demo
+    app.kubernetes.io/part-of: ureka
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: scale-demo
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: scale-demo
+        app.kubernetes.io/part-of: ureka
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 0
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: "1"
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

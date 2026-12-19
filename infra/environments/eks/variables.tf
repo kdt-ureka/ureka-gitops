@@ -57,8 +57,13 @@ variable "desired_nodes" {
   default = 2
   validation {
     condition     = contains([2, 3], var.desired_nodes)
-    error_message = "Choose two or three on-demand nodes. No autoscaler is installed."
+    error_message = "Choose two or three on-demand nodes. The autoscaler may go higher at runtime."
   }
+}
+variable "autoscaler_enabled" {
+  type        = bool
+  default     = false
+  description = "Cluster Autoscaler IRSA role and node group max 4. The autoscaler changes the running size; a later apply sets it back to desired_nodes."
 }
 variable "loadtest_nodes" {
   type        = number

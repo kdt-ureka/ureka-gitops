@@ -147,7 +147,7 @@ resource "aws_eks_node_group" "this" {
   release_version = var.ami_release_version
   scaling_config {
     min_size     = 2
-    max_size     = 3
+    max_size     = var.autoscaler_enabled ? 4 : 3
     desired_size = var.desired_nodes
   }
   update_config { max_unavailable = 1 }
