@@ -1,0 +1,85 @@
+name: Propose EKS dev image
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: auth, chat, content, ops, recommend, frontend only
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+      image_digest:
+        required: true
+        type: string
+      source_repo:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+      source_run_url:
+        required: true
+        type: string
+    secrets:
+      APP_ID:
+        required: true
+      APP_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    # A caller can propose only its own main-push image, never another service or a PR/fork.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == format('kdt-ureka/ureka-{0}', inputs.service) &&
+      inputs.source_repo == github.repository && inputs.source_sha == github.sha &&
+      inputs.source_run_url == format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      # Only the single allowlisted source repo may call for each service.
+      group: gitops-dev-image-${{ inputs.service }}
+      cancel-in-progress: false
+    env:
+      IMAGE_SERVICE: ${{ inputs.service }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      IMAGE_DIGEST: ${{ inputs.image_digest }}
+      SOURCE_REPO: ${{ inputs.source_repo }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      SOURCE_RUN_URL: ${{ inputs.source_run_url }}
+    steps:
+      - name: Check out trusted gitops main only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: kdt-ureka/ureka-gitops
+          ref: main
+          persist-credentials: false
+      - name: Validate image input before minting a write token
+        run: python3 scripts/update_image_values.py --validate-only
+      - name: Create narrowly scoped installation token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: kdt-ureka
+          repositories: ureka-gitops
+          permission-contents: write
+          permission-pull-requests: write
+          skip-token-revoke: false
+      - name: Propose dev-only image PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SOURCE_GITHUB_TOKEN: ${{ github.token }}
+          APP_BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          CALLER_EVENT: ${{ github.event_name }}
+          CALLER_REF: ${{ github.ref }}
+          CALLER_REPO: ${{ github.repository }}
+          CALLER_SHA: ${{ github.sha }}
+          CALLER_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/open_dev_image_pr.py

@@ -28,6 +28,8 @@ jobs:
       - name: Lint and render each environment values file and data kustomization
         # Helm·kubectl(kustomize 내장)은 GitHub 호스트 러너 이미지에 기본 포함돼 있다.
         run: bash scripts/check-charts.sh
+      - name: Dev image update validation and PR orchestration (offline)
+        run: bash scripts/test-image-update.sh
       - name: Chart optional fields render as intended
         # command/args, Service·포트 끄기, 헬스 체크 끄기·직접 지정, 마이그레이션 Job(PreSync)과 잘못된 조합 거부. yq는 러너 기본 포함.
         run: bash scripts/test-chart-options.sh
