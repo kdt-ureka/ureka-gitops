@@ -8,8 +8,8 @@
 image:
   requireRegistry: true
   repository: ureka/chat
-  tag: sha-56082e85dfe5d02bce506d8f51a0159d338a782b
-  digest: sha256:27e62cb51a45ebdd0e7aab3f002d46a79a9eecf08bf1fdf9b93723ceb81e0f7b
+  tag: sha-4baa036b832af81c55761febf6a01676751ac02a
+  digest: sha256:1c81dd390f9024ead022dc02ef06147f3a06d6816ade321ac0c55b8aaa346e9e
   pullPolicy: IfNotPresent
 
 # CPU는 dev와 같은 값(60m/300m). 메모리 상한 320Mi는 dev(384Mi)와 다른 prod 전용 값이다: prod Quota(limits.memory 10Gi)에 worker 3개+갱신 여분이 들도록 낮췄다(dev 관찰 실사용 약 90Mi, 생성·후처리 peak는 미확인). 배포 뒤 OOMKilled·재시작이 보이면 중단하고 384Mi로 되돌린다.

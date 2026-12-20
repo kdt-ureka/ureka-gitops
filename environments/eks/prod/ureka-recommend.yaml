@@ -8,8 +8,8 @@
 image:
   requireRegistry: true
   repository: ureka/recommend
-  tag: sha-f3da83c087c8ef823651950cfb615ed4733f3583
-  digest: sha256:814b49ba2bdb1d982d439a77c7080d2f3d08d625f8f15a58a2cf901ead2b96b4
+  tag: sha-fe15035c059703df5aea52f99d29f74bcadfb75b
+  digest: sha256:a4ee5ba673e325d26a9b7853ad5955d8f19a40cd749a590c2cb94260b2cbabfd
   pullPolicy: IfNotPresent
 
 # EC2 dev와 같은 값. EKS에서 kubectl top으로 다시 잰다.
