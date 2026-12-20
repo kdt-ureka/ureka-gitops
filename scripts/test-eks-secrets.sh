@@ -65,7 +65,8 @@ while read -r ref; do
   # ureka-chat-metrics·ureka-recommend-metrics·ureka-agent-metrics(지표 전용 토큰)는 ExternalSecret이 아니라 scripts/eks/prepare_metrics_tokens.py가 클러스터 안에서 만든다.
   # base env의 참조는 optional이라 없어도 Pod는 뜨고, 지표 경로만 401로 닫힌다. dev·prod 모두 ExternalSecret에 없어야 한다.
   case "$ref" in ureka-chat-metrics/*|ureka-recommend-metrics/*|ureka-agent-metrics/*) continue ;; esac
-  case "$ref" in ureka-auth-mail/*|ureka-auth-turnstile/*) ;; *) grep -qxF "$ref" "${TMPDIR:-/tmp}/eks-secrets-dev.keys" || fail "dev에 ${ref}가 없음" ;; esac
+  # ureka-auth-sso-google(구글 로그인 키)도 prod만 만든다(dev는 키가 없어 꺼짐).
+  case "$ref" in ureka-auth-mail/*|ureka-auth-turnstile/*|ureka-auth-sso-google/*) ;; *) grep -qxF "$ref" "${TMPDIR:-/tmp}/eks-secrets-dev.keys" || fail "dev에 ${ref}가 없음" ;; esac
   case "$ref" in ureka-chat-ai/*) continue ;; esac
   grep -qxF "$ref" "${TMPDIR:-/tmp}/eks-secrets-prod.keys" || fail "prod에 ${ref}가 없음"
 done <<<"$refs"
@@ -85,6 +86,13 @@ grep -q '^ureka-auth-turnstile/' "${TMPDIR:-/tmp}/eks-secrets-dev.keys" && fail 
   fail "prod ureka-auth-turnstile의 원격 키가 ureka/eks/prod/turnstile이 아님"
 [ "$(render prod | yq ea -N 'select(.kind == "ExternalSecret" and .spec.target.name == "ureka-auth-turnstile") | .spec.data[0].remoteRef | has("property")' -)" = "false" ] ||
   fail "prod ureka-auth-turnstile에 property가 있음(단순 문자열 비밀이라 없어야 함)"
+
+# prod auth 구글 로그인(AUTH-004): prod만 ureka-auth-sso-google을 만들고, 원격 키는 ureka/eks/prod/sso-google의 같은 이름 속성이다.
+grep -q '^ureka-auth-sso-google/' "${TMPDIR:-/tmp}/eks-secrets-dev.keys" && fail "dev에 ureka-auth-sso-google이 렌더링됨(dev는 꺼짐)"
+[ "$(render prod | yq ea -N 'select(.kind == "ExternalSecret" and .spec.target.name == "ureka-auth-sso-google") | .spec.data[] | .secretKey + "=" + .remoteRef.key + "#" + .remoteRef.property' - | sort)" = "$(printf '%s\n' \
+  'SSO_GOOGLE_CLIENT_ID=ureka/eks/prod/sso-google#SSO_GOOGLE_CLIENT_ID' \
+  'SSO_GOOGLE_CLIENT_SECRET=ureka/eks/prod/sso-google#SSO_GOOGLE_CLIENT_SECRET')" ] ||
+  fail "prod ureka-auth-sso-google의 키나 원격 경로가 다름"
 
 # prod 메일(SES SMTP): prod만 ureka-auth-mail을 만들고, 원격 키는 ureka/eks/prod/ses-smtp다. dev는 Mailpit이라 만들지 않는다.
 for key in MAIL_USERNAME MAIL_PASSWORD; do

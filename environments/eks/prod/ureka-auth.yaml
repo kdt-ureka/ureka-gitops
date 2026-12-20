@@ -41,12 +41,19 @@ rollout:
 #  - 설정 실수인데 Secret·키는 있음: TURNSTILE_ENABLED를 "false"로 되돌린다(이 한 줄).
 #  - Secret·키가 없음: false만으로는 복구되지 않는다(필수 참조가 남아 새 Pod가 못 뜬다). 이 PR 전체를 되돌리거나,
 #    TURNSTILE_SECRET_KEY를 requiredSecretEnv에서 빼고 false로 한다. 메일 자격 필수 지정(MAIL_USERNAME·MAIL_PASSWORD)은 유지한다.
+# 구글 로그인: 키는 base env가 Secret ureka-auth-sso-google에서 읽는다. 선택 참조라 Secret이 없어도 Pod는 뜬다.
+# SSO_GOOGLE_ENABLED는 소셜 로그인이 들어간 이미지가 전체 승격된 뒤에 별도 PR로 "true"로 바꾼다. 카나리 중에는 이전 Pod가 소셜 계정을 모르기 때문이다.
+# 긴급 차단은 "false"로 되돌린다. 소셜 계정이 생긴 뒤에는 소셜 로그인이 없는 이전 이미지로 되돌리지 않는다(docs/eks-secrets.md).
+# 주소 2개는 공개 주소다. 구글 콘솔의 승인된 리디렉션 URI는 {SSO_REDIRECT_BASE_URL}/api/auth/v1/sso/google/callback 이다.
 requiredSecretEnv:
   - MAIL_USERNAME
   - MAIL_PASSWORD
   - TURNSTILE_SECRET_KEY
 envOverrides:
   TURNSTILE_ENABLED: "true"
+  SSO_GOOGLE_ENABLED: "false"
+  SSO_REDIRECT_BASE_URL: https://ureka.magonjal.com
+  SSO_FRONTEND_CALLBACK_URL: https://ureka.magonjal.com/sso/callback
   DB_URL: jdbc:postgresql://postgres:5432/auth_db_prod
   DB_USERNAME: auth_db_prod_app
   COOKIE_SECURE: "true"

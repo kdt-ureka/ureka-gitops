@@ -90,6 +90,27 @@ env:
         name: ureka-auth-turnstile
         key: TURNSTILE_SECRET_KEY
         optional: true
+  # 구글 로그인(AUTH-004). 스위치 기본 꺼짐: 키가 들어와도 SSO_GOOGLE_ENABLED가 "true"여야 켜진다. 모든 Pod가 새 버전이 된 뒤에만 켠다(docs/eks-secrets.md).
+  # 키는 Secret ureka-auth-sso-google이 있을 때만 들어간다(optional).
+  # 주소는 브라우저가 보는 주소다. 아래는 앱 기본값(로컬)과 같고 prod values가 바꾼다.
+  - name: SSO_GOOGLE_ENABLED
+    value: "false"
+  - name: SSO_GOOGLE_CLIENT_ID
+    valueFrom:
+      secretKeyRef:
+        name: ureka-auth-sso-google
+        key: SSO_GOOGLE_CLIENT_ID
+        optional: true
+  - name: SSO_GOOGLE_CLIENT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: ureka-auth-sso-google
+        key: SSO_GOOGLE_CLIENT_SECRET
+        optional: true
+  - name: SSO_REDIRECT_BASE_URL
+    value: http://localhost:5173
+  - name: SSO_FRONTEND_CALLBACK_URL
+    value: http://localhost:5173/sso/callback
   # dev는 HTTP(kind 포트 포워딩, EC2 SSM 터널)로 접속한다. https 입구가 생기면(EKS) 환경 values에서 true로 바꾼다.
   - name: COOKIE_SECURE
     value: "false"

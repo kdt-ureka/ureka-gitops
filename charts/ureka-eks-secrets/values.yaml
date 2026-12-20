@@ -64,6 +64,11 @@ bundles:
   turnstile:
     ureka-auth-turnstile:
       TURNSTILE_SECRET_KEY: ""
+  # prod auth 구글 로그인(AUTH-004) 키. 원격 비밀 ureka/eks/prod/sso-google은 사람이 구글 콘솔에서 만들어 Secrets Manager에 직접 넣는다.
+  sso-google:
+    ureka-auth-sso-google:
+      SSO_GOOGLE_CLIENT_ID: SSO_GOOGLE_CLIENT_ID
+      SSO_GOOGLE_CLIENT_SECRET: SSO_GOOGLE_CLIENT_SECRET
 
 # 비밀 전체 값을 읽어도 되는 항목(묶음/Secret/키). 원격 비밀이 JSON이 아니라 값 하나일 때만 쓰고, 속성 이름은 빈 문자열이다.
 # 여기에 없는 항목의 빈 속성은 렌더링 실패다(다른 서비스 자격이 든 JSON 전체가 Secret에 들어가는 실수를 막는다).
