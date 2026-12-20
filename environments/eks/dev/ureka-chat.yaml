@@ -8,8 +8,8 @@ image:
   requireRegistry: true
   repository: ureka/chat
   # chat main 56082e8: Agent 대화의 다른 관심사 추천(#94)·대화 제목(#96). 마이그레이션 추가 없음(0007_agent_browser까지 적용된 상태). 되돌리기는 gitops#164 본문의 조건을 먼저 확인한다(Job 끄기는 base가 아니라 이 환경 파일에서).
-  tag: sha-56082e85dfe5d02bce506d8f51a0159d338a782b
-  digest: sha256:27e62cb51a45ebdd0e7aab3f002d46a79a9eecf08bf1fdf9b93723ceb81e0f7b
+  tag: sha-4baa036b832af81c55761febf6a01676751ac02a
+  digest: sha256:1c81dd390f9024ead022dc02ef06147f3a06d6816ade321ac0c55b8aaa346e9e
   pullPolicy: IfNotPresent
 
 # DEV 부하 시험 병목 대응: CPU 예약을 보장하고 limit은 500m로 유지한다.

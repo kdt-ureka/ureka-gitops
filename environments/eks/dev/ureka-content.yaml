@@ -8,8 +8,8 @@ image:
   requireRegistry: true
   repository: ureka/content
   # content main 6fa8ed6: 검색 함수 v3이 인물 ID·역할로 작품을 찾는다(#85). 마이그레이션 V31(검색 함수 교체. 이미지를 되돌려도 DB 함수는 남는다).
-  tag: sha-6fa8ed6fc34d85a5d375f8abe70ec3732415f0e9
-  digest: sha256:106846f14d6ff064a36c7e1bb1bd6dd8223d8eb873bbc7293456ad6b8829e0b8
+  tag: sha-cdc46b29633881dbf1d7ba633b5c027f39f95de5
+  digest: sha256:c8774f0985943781d67dce0503354aac3b1a0a334d21a9e73d203d27ed633f08
   pullPolicy: IfNotPresent
 
 # JVM: limit 768Mi + base의 -Xmx256m(EC2 dev와 같은 값). EKS에서 kubectl top으로 다시 잰다.
