@@ -156,6 +156,10 @@ expect "turnstile false만 바꾸면 비밀키 필수 참조가 남는다(Secret
 expect "구글 로그인: base 스위치 기본 꺼짐" "$(cat environments/base/ureka-auth.yaml)" '(.env | map(select(.name=="SSO_GOOGLE_ENABLED"))[0].value) == "false"'
 expect "구글 로그인: 키 선택 참조·공개 주소" "$on" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | ((map(select(.name=="SSO_GOOGLE_CLIENT_ID"))[0].valueFrom.secretKeyRef.optional==true) and (map(select(.name=="SSO_GOOGLE_CLIENT_SECRET"))[0].valueFrom.secretKeyRef.optional==true) and (map(select(.name=="SSO_REDIRECT_BASE_URL"))[0].value=="https://ureka.magonjal.com") and (map(select(.name=="SSO_FRONTEND_CALLBACK_URL"))[0].value=="https://ureka.magonjal.com/sso/callback"))'
 
+# 구글 로그인 켜기: prod values가 켜고, 키는 계속 선택 참조라 Secret이 없으면 키가 빈 채로 서버가 스스로 꺼진다(auth usable 판정).
+expect "구글 로그인: prod 스위치 켜짐" "$on" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | map(select(.name=="SSO_GOOGLE_ENABLED"))[0].value == "true"'
+expect "구글 로그인: 스위치를 false로 덮으면 꺼짐(긴급 차단 경로)" "$(helm template t "$chart" -f environments/base/ureka-auth.yaml -f environments/eks/prod/ureka-auth.yaml --set "image.registry=$reg" --set-string envOverrides.SSO_GOOGLE_ENABLED=false)" 'select(.kind=="Rollout") | .spec.template.spec.containers[0].env | map(select(.name=="SSO_GOOGLE_ENABLED"))[0].value == "false"'
+
 # 11) serviceAccount(gitops#53 IRSA): 기본은 아무것도 안 만들고, create=true면 역할 ARN 주석이 있는 ServiceAccount + Pod 연결. 토큰은 계속 안 넣는다
 role=arn:aws:iam::123456789012:role/ureka-eks-chat-sqs-api
 off="$(render tests/chart/api-with-migration.yaml)"
